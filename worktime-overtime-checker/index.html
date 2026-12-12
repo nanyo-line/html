@@ -62,7 +62,7 @@
 
     <section aria-labelledby="h-input" id="input-section">
       <h2 id="h-input">記録の入力</h2>
-      <p class="note">勤務日・時間外・休日出勤（振替・代休）を1件ずつ入力します。勤務日は通常勤務の時間、時間外は別に記録します（週の合計は両方を合わせます）。勤務命令の自・至の時刻を入れると、割増の区分（A125%・B150%・C135%・D160%）が計算されます。</p>
+      <p class="note">勤務日・時間外・休日出勤（振替・代休）を1件ずつ入力します。開始時間と終了時間を入れ、その間に取った休憩を引いて、実際の時間を自動で計算します。時間の手入力はありません。割増の区分は、22時と翌5時の境目で分けて、その場で内訳を示します。</p>
       <form id="record-form">
         <input type="hidden" name="id">
         <label>種類
@@ -71,35 +71,56 @@
           </select>
         </label>
         <label>日付（年-月-日）<input name="date" inputmode="numeric" placeholder="例: 2026-12-12" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" required></label>
-        <label>時間（時間）<input name="hours" type="number" min="0" step="1" value="0" required></label>
-        <label>時間（分）<input name="mins" type="number" min="0" max="59" step="1" value="0" required></label>
-        <p class="note" id="minutes-note">勤務命令の自・至の時刻を入れると、時間は休憩を除いて自動で計算されます。その場合は上の時間の入力と食い違うとエラーになります。</p>
-        <label data-kind="勤務日">休憩（分）（上の時間には含めないで入力してください）<input name="break_minutes" type="number" min="0" step="1"></label>
-        <label data-kind="勤務日" class="check"><input name="holiday_work" type="checkbox">休日出勤である</label>
-        <label data-kind="振替・代休">振替か代休か
-          <select name="leave_kind"><option>振替</option><option>代休</option></select>
-        </label>
-        <label data-kind="振替・代休">取得の予定日（年-月-日）<input name="planned_date" inputmode="numeric" placeholder="例: 2026-12-20" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"></label>
-        <label data-kind="振替・代休">取得した日（年-月-日）<input name="taken_date" inputmode="numeric" placeholder="例: 2026-12-20" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"></label>
-        <label data-kind="振替・代休">取得した時間（分）<input name="taken_minutes" type="number" min="0" step="1" value="0"></label>
         <label>区分
           <select name="day_type"><option>勤務日</option><option>週休日</option><option>休日</option></select>
         </label>
         <label>従事事務の内容<input name="reason"></label>
-        <label data-kind="時間外 振替・代休">命令者<input name="commander"></label>
-        <label data-kind="時間外 振替・代休">勤務命令 自<input name="order_start" type="time"></label>
-        <label data-kind="時間外 振替・代休">勤務命令 至<input name="order_end" type="time"></label>
-        <label data-kind="時間外 振替・代休">勤務命令の変更 自<input name="change_start" type="time"></label>
-        <label data-kind="時間外 振替・代休">勤務命令の変更 至<input name="change_end" type="time"></label>
-        <label data-kind="時間外 振替・代休">休憩・休息 自<input name="break_start" type="time"></label>
-        <label data-kind="時間外 振替・代休">休憩・休息 至<input name="break_end" type="time"></label>
-        <label data-kind="時間外 振替・代休">休憩・休息の内容<input name="break_note" placeholder="例: 昼食"></label>
+        <fieldset class="reason-box">
+          <legend id="actual-legend">実際に働いた時間</legend>
+          <label>開始時間<input name="start_time" type="time" required></label>
+          <label>終了時間<input name="end_time" type="time" required></label>
+          <label class="check"><input name="end_next_day" type="checkbox">終了は翌日（日をまたぐ）</label>
+          <label>休憩の開始<input name="break_start" type="time"></label>
+          <label>休憩の終了<input name="break_end" type="time"></label>
+          <label class="check"><input name="break_end_next_day" type="checkbox">休憩の終了は翌日</label>
+          <label data-kind="勤務日">休憩の長さ（分）（時刻が分からない場合だけ。時刻を入れた場合は空欄）<input name="break_length" type="number" min="0" step="1"></label>
+          <label>休憩の内容<input name="break_note" placeholder="例: 昼食"></label>
+          <p class="note" id="actual-note" role="status">開始時間と終了時間を入れると、実際の時間（終了−開始−休憩）と、割増区分の内訳がここに出ます。</p>
+        </fieldset>
+        <label data-kind="勤務日" class="check"><input name="holiday_work" type="checkbox">休日出勤である</label>
+        <fieldset class="reason-box" data-kind="時間外 振替・代休">
+          <legend>勤務命令（帳票の記録）</legend>
+          <p class="note">命令の時間と実際の時間が違う場合は、実際の時間で計算し、違いを一覧と帳票に示します。命令が変わった場合は、変更の欄に入力してください。</p>
+          <label>命令者<input name="commander"></label>
+          <label>勤務命令 開始<input name="order_start" type="time"></label>
+          <label>勤務命令 終了<input name="order_end" type="time"></label>
+          <label class="check"><input name="order_end_next_day" type="checkbox">勤務命令の終了は翌日</label>
+          <label>勤務命令の変更 開始<input name="change_start" type="time"></label>
+          <label>勤務命令の変更 終了<input name="change_end" type="time"></label>
+          <label class="check"><input name="change_end_next_day" type="checkbox">勤務命令の変更の終了は翌日</label>
+          <p class="note" id="order-diff-note" role="status"></p>
+        </fieldset>
+        <label data-kind="振替・代休">振替か代休か
+          <select name="leave_kind"><option>振替</option><option>代休</option></select>
+        </label>
+        <label data-kind="振替・代休">取得の予定日（年-月-日）<input name="planned_date" inputmode="numeric" placeholder="例: 2026-12-20" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"></label>
+        <fieldset class="reason-box" data-kind="振替・代休">
+          <legend>取得した振替・代休</legend>
+          <label>取得した日（年-月-日）<input name="taken_date" inputmode="numeric" placeholder="例: 2026-12-20" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"></label>
+          <label>取得した時間 開始<input name="taken_start" type="time"></label>
+          <label>取得した時間 終了<input name="taken_end" type="time"></label>
+          <label class="check"><input name="taken_end_next_day" type="checkbox">取得した時間の終了は翌日</label>
+          <label>取得した時間の中の休憩（分）<input name="taken_break_minutes" type="number" min="0" step="1" value="0"></label>
+          <p class="note" id="taken-note" role="status"></p>
+        </fieldset>
         <label class="check"><input name="worker_confirmed" type="checkbox">従事者として確認した（起票・従事者確認の印）</label>
-        <label data-kind="時間外">振替・代休の指定日（年-月-日）<input name="sub_date" inputmode="numeric" placeholder="例: 2026-12-20" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"></label>
-        <label data-kind="時間外">振替・代休の指定 自<input name="sub_start" type="time"></label>
-        <label data-kind="時間外">振替・代休の指定 至<input name="sub_end" type="time"></label>
-        <label data-kind="振替・代休">振替の時間 自<input name="taken_start" type="time"></label>
-        <label data-kind="振替・代休">振替の時間 至<input name="taken_end" type="time"></label>
+        <fieldset class="reason-box" data-kind="時間外">
+          <legend>振替・代休の指定</legend>
+          <label>指定日（年-月-日）<input name="sub_date" inputmode="numeric" placeholder="例: 2026-12-20" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"></label>
+          <label>指定 開始<input name="sub_start" type="time"></label>
+          <label>指定 終了<input name="sub_end" type="time"></label>
+          <label class="check"><input name="sub_end_next_day" type="checkbox">指定の終了は翌日</label>
+        </fieldset>
         <div class="row">
           <button type="submit" class="btn btn-main" id="record-submit">入力する</button>
           <button type="button" class="btn btn-sub" id="record-cancel-edit" hidden>修正をやめる</button>

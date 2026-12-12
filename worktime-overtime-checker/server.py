@@ -244,34 +244,121 @@ def parse_time(value):
     return h * 60 + m
 
 
-def interval_minutes(start, end):
-    """自・至の時刻の長さ（分）。至が自より前なら日をまたいだとみなす。"""
+def interval_minutes(start, end, next_day=None):
+    """自・至の時刻を（開始分, 終了分）にする。
+
+    next_day=True なら終了は翌日として24時間を足す。
+    next_day=False なら日をまたがない（終了が開始以前ならそのまま返し、
+    入力の検査で止める）。next_day=None は旧データ用で、終了が開始より
+    前なら日をまたいだとみなす。
+    """
     s, e = parse_time(start), parse_time(end)
     if s is None or e is None:
         return None
-    if e < s:
+    if next_day:
+        e += 24 * 60
+    elif next_day is None and e < s:
         e += 24 * 60
     return s, e
 
 
-def effective_interval(rec):
-    """勤務命令の変更があれば変更の時間、無ければ勤務命令の時間を使う。"""
+def actual_interval(rec):
+    """実際に働いた時間（開始・終了）。計算はすべてこれを正とする。
+
+    旧データ（開始・終了が無い記録）は、勤務命令の変更・勤務命令の順に
+    読み替える。新規入力では開始・終了が必須のため、旧データだけの扱い。
+    """
+    iv = interval_minutes(rec.get("start_time"), rec.get("end_time"),
+                          bool(rec.get("end_next_day")))
+    if iv:
+        return iv
     for prefix in ("change", "order"):
-        iv = interval_minutes(rec.get(f"{prefix}_start"), rec.get(f"{prefix}_end"))
+        iv = interval_minutes(rec.get(f"{prefix}_start"), rec.get(f"{prefix}_end"),
+                              rec.get(f"{prefix}_end_next_day"))
         if iv:
             return iv
-    iv = interval_minutes(rec.get("start"), rec.get("end"))  # 旧データ
-    return iv
+    return interval_minutes(rec.get("start"), rec.get("end"))  # 旧データ
+
+
+def order_interval(rec, prefix):
+    """勤務命令（order）または勤務命令の変更（change）の時間。"""
+    return interval_minutes(rec.get(f"{prefix}_start"), rec.get(f"{prefix}_end"),
+                            rec.get(f"{prefix}_end_next_day"))
+
+
+def effective_order_interval(rec):
+    """命令として有効な時間。変更があれば変更、無ければ当初の命令。"""
+    return order_interval(rec, "change") or order_interval(rec, "order")
+
+
+def effective_interval(rec):
+    """計算に使う時間。実際に働いた時間を正とする（2026-12-12の指摘）。"""
+    return actual_interval(rec)
+
+
+def normalized_breaks(rec):
+    """休憩を実際の勤務時間にそろえた一覧。
+
+    戻り値は dict の一覧。各要素は start/end（開始分・終了分、時刻で
+    入力した場合）、minutes（長さだけ入力した場合）、note（内容）。
+    日をまたぐ勤務では、深夜0時過ぎの休憩を翌日分としてそろえる。
+    """
+    iv = actual_interval(rec)
+    out = []
+    for b in rec.get("breaks") or []:
+        if b.get("start") and b.get("end"):
+            biv = interval_minutes(b.get("start"), b.get("end"),
+                                   b.get("end_next_day"))
+            if not biv:
+                continue
+            bs, be = biv
+            if iv:
+                while be <= iv[0]:
+                    bs += 24 * 60; be += 24 * 60
+            out.append({"start": bs, "end": be, "minutes": be - bs,
+                        "note": b.get("note", ""), "timed": True})
+        elif isinstance(b.get("minutes"), int) and b["minutes"] > 0:
+            out.append({"start": None, "end": None, "minutes": b["minutes"],
+                        "note": b.get("note", ""), "timed": False})
+    return out
+
+
+def break_total_minutes(rec):
+    """休憩の合計（分）。時刻の休憩と、長さだけの休憩の両方を数える。"""
+    return sum(b["minutes"] for b in normalized_breaks(rec))
+
+
+def gross_minutes(rec):
+    """休憩を引く前の、開始から終了までの長さ（分）。"""
+    iv = actual_interval(rec)
+    return iv[1] - iv[0] if iv else rec.get("minutes", 0)
+
+
+def order_difference(rec):
+    """命令（変更があれば変更）と実際の時間の違い。
+
+    戻り値は None（命令が無い、または同じ）か、
+    {"order_minutes": 命令の長さ, "actual_minutes": 実際の長さ（休憩前）,
+     "diff_minutes": 実際−命令}。計算は実際で行い、違いは見える形にする。
+    """
+    oiv = effective_order_interval(rec)
+    aiv = actual_interval(rec)
+    if not oiv or not aiv or oiv == aiv:
+        return None
+    return {"order_minutes": oiv[1] - oiv[0],
+            "actual_minutes": aiv[1] - aiv[0],
+            "diff_minutes": (aiv[1] - aiv[0]) - (oiv[1] - oiv[0])}
 
 
 def break_intervals(rec):
-    """休憩・休息の時刻の一覧（開始分, 終了分, 内容）。計算から除く。"""
-    out = []
-    for b in rec.get("breaks") or []:
-        iv = interval_minutes(b.get("start"), b.get("end"))
-        if iv:
-            out.append((iv[0], iv[1], b.get("note", "")))
-    return out
+    """休憩・休息の時刻の一覧（開始分, 終了分, 内容）。計算から除く。
+
+    長さだけの休憩は時刻が分からないため、ここには入れない
+    （合計からは record_minutes で引く。時間外・振替・代休では
+    深夜の判定に休憩の時刻が要るため、入力で時刻を必須にする）。
+    """
+    return [(b["start"], b["end"], b["note"])
+            for b in normalized_breaks(rec) if b["timed"]]
 
 
 def work_segments(rec):
@@ -289,9 +376,6 @@ def work_segments(rec):
             points.add(boundary)
     breaks = break_intervals(rec)
     for bs, be, _ in breaks:
-        # 休憩が勤務の開始より前にある場合は翌日分としてそろえる
-        while be <= start:
-            bs += 24 * 60; be += 24 * 60
         for pt in (bs, be):
             if start < pt < end:
                 points.add(pt)
@@ -303,8 +387,6 @@ def work_segments(rec):
         mid = (a + b) / 2
         in_break = False
         for bs, be, _ in breaks:
-            while be <= start:
-                bs += 24 * 60; be += 24 * 60
             if bs <= mid < be:
                 in_break = True
         if in_break:
@@ -369,11 +451,17 @@ def classify_record(rec, cumulative_before=0):
 
 
 def record_minutes(rec):
-    """時刻がある記録は、休憩を除いた実働の分を正とする。"""
+    """実際の時間（分）＝ 終了 − 開始 − 休憩。これがすべての計算の正。
+
+    時刻のある休憩は区間で除き、長さだけの休憩は合計から引く。
+    開始・終了が無い旧データだけ、保存された分を使う。
+    """
+    if not actual_interval(rec):
+        return rec.get("minutes", 0)
     segments = work_segments(rec)
-    if segments:
-        return sum(b - a for a, b, _ in segments)
-    return rec.get("minutes", 0)
+    total = sum(b - a for a, b, _ in segments)
+    total -= sum(b["minutes"] for b in normalized_breaks(rec) if not b["timed"])
+    return total
 
 
 def weekly_excess_by_record(data, staff_id):
@@ -578,6 +666,11 @@ def public_record(data, rec, today):
     if r["kind"] == "振替・代休":
         r["remaining_minutes"] = r["minutes"] - r.get("taken_minutes", 0)
         r["leave_status"] = leave_status(r, today)
+    # 実際の時間の内訳（開始・終了・休憩・実際）と、命令との違い
+    r["gross_minutes"] = gross_minutes(r)
+    r["break_minutes_total"] = break_total_minutes(r)
+    r["actual_minutes"] = record_minutes(r)
+    r["order_difference"] = order_difference(r)
     return r
 
 
@@ -962,6 +1055,11 @@ class Handler(SimpleHTTPRequestHandler):
 
     # ---- 記録の操作 ----
     def validate_record(self, data, v, body, existing=None):
+        """入力の検査。実際の開始・終了が必須で、時間は自動計算する。
+
+        実際の時間 ＝ 終了 − 開始 − 休憩。時間（分）の手入力は受け付けない
+        （送られても使わない）。時刻が無い記録は作れない。
+        """
         kind = body.get("kind")
         if kind not in KINDS:
             return None, "記録の種類を選んでください（勤務日／時間外／振替・代休）"
@@ -969,46 +1067,105 @@ class Handler(SimpleHTTPRequestHandler):
             d = date.fromisoformat(str(body.get("date", "")))
         except ValueError:
             return None, "日付が正しくありません。実在する日付を年-月-日で入力してください"
-        minutes = body.get("minutes")
-        if not isinstance(minutes, int) or minutes < 0:
-            return None, "時間は0以上の分で入力してください"
         if body.get("day_type") and body["day_type"] not in DAY_TYPES:
             return None, "区分は「勤務日／週休日／休日」のどれかを選んでください"
+        # --- 実際の開始・終了（必須） ---
+        start_time, end_time = body.get("start_time"), body.get("end_time")
+        if not start_time or not end_time:
+            return None, ("開始時間と終了時間を入力してください。"
+                          "実際の時間は「終了−開始−休憩」で自動で計算します")
+        if parse_time(start_time) is None or parse_time(end_time) is None:
+            return None, "開始時間・終了時間の形が正しくありません。HH:MMで入力してください"
+        end_next_day = bool(body.get("end_next_day"))
+        iv = interval_minutes(start_time, end_time, end_next_day)
+        if iv[1] <= iv[0]:
+            return None, ("終了時間が開始時間より前です。日をまたぐ場合は"
+                          "「終了は翌日」に印を付けてください")
+        if iv[1] - iv[0] >= 24 * 60:
+            return None, "開始から終了までが24時間以上です。日付と時刻を確かめてください"
+        # --- 休憩（開始・終了と内容、または長さ） ---
+        breaks = body.get("breaks") or []
+        if not isinstance(breaks, list):
+            return None, "休憩の入力が正しくありません。画面を読み直してください"
+        # 旧い形の break_minutes（長さだけ）も受ける。勤務日だけ
+        if body.get("break_minutes") not in (None, "", 0) and not breaks:
+            breaks = [{"minutes": body.get("break_minutes"),
+                       "note": str(body.get("break_note", "") or "")}]
+            body["breaks"] = breaks
+        probe = {"start_time": start_time, "end_time": end_time,
+                 "end_next_day": end_next_day, "breaks": breaks}
+        timed = []
+        for b in breaks:
+            if not isinstance(b, dict):
+                return None, "休憩の入力が正しくありません。画面を読み直してください"
+            has_times = bool(b.get("start") or b.get("end"))
+            length = b.get("minutes")
+            if has_times:
+                if not b.get("start") or not b.get("end"):
+                    return None, "休憩の開始と終了は、両方を入力してください"
+                if parse_time(b["start"]) is None or parse_time(b["end"]) is None:
+                    return None, "休憩の時刻の形が正しくありません。HH:MMで入力してください"
+                biv = interval_minutes(b["start"], b["end"], b.get("end_next_day"))
+                if biv[1] <= biv[0]:
+                    return None, ("休憩の終了が開始より前です。日をまたぐ休憩は"
+                                  "「休憩の終了は翌日」に印を付けてください")
+                if length not in (None, "", 0) and length != biv[1] - biv[0]:
+                    return None, ("休憩の長さと、休憩の開始・終了から計算した長さが"
+                                  "食い違っています。どちらか一方にそろえてください")
+            elif length not in (None, "", 0):
+                if not isinstance(length, int) or isinstance(length, bool) or length < 0:
+                    return None, "休憩の長さは0以上の分で入力してください"
+                if kind != "勤務日":
+                    return None, ("時間外・振替・代休の休憩は、開始と終了の時刻で"
+                                  "入力してください。深夜（22時〜翌5時）にかかる休憩は、"
+                                  "その帯から引くため、時刻が要ります")
+            else:
+                return None, "休憩を入力する場合は、開始と終了（または長さ）を入力してください"
+        for b in normalized_breaks(probe):
+            if b["timed"]:
+                if b["start"] < iv[0] or b["end"] > iv[1]:
+                    return None, ("休憩が、開始から終了までの間に入っていません。"
+                                  "休憩の時刻を確かめてください")
+                timed.append(b)
+        timed.sort(key=lambda b: b["start"])
+        for a, b in zip(timed, timed[1:]):
+            if b["start"] < a["end"]:
+                return None, "休憩の時間が重なっています。休憩の時刻を確かめてください"
+        break_total = break_total_minutes(probe)
+        if break_total >= iv[1] - iv[0]:
+            return None, ("休憩が、開始から終了までの長さ以上です。"
+                          "実際の時間が0分以下になります。時刻と休憩を確かめてください")
+        minutes = record_minutes(probe)
+        if minutes <= 0:
+            return None, "休憩を除くと実際の時間が0分以下になります。時刻と休憩を確かめてください"
+        body["minutes"] = minutes
+        body["break_minutes"] = break_total
+        # --- 命令・変更・指定・取得の時刻 ---
         for key in ("order_start", "order_end", "change_start", "change_end",
                     "sub_start", "sub_end", "taken_start", "taken_end"):
             if body.get(key) and parse_time(body[key]) is None:
-                return None, f"時刻の形が正しくありません。HH:MMで入力してください"
-        for pair in (("order_start", "order_end"), ("change_start", "change_end"),
-                     ("sub_start", "sub_end"), ("taken_start", "taken_end")):
-            if bool(body.get(pair[0])) != bool(body.get(pair[1])):
-                return None, "自と至の時刻は、両方を入力してください"
-            if body.get(pair[0]) and body[pair[0]] == body[pair[1]]:
-                return None, "自と至が同じ時刻です。時間の長さが0になります"
-        for b in body.get("breaks") or []:
-            if interval_minutes(b.get("start"), b.get("end")) is None:
-                return None, "休憩・休息の自と至の時刻を、両方ともHH:MMで入力してください"
-            if b.get("start") == b.get("end"):
-                return None, "休憩・休息の自と至が同じ時刻です"
-        # 時刻がある場合は、休憩を除いた実働の分が正。分入力と食い違えば止める（指摘4）
-        probe = dict(existing or {}); probe.update(body)
-        probe.setdefault("breaks", body.get("breaks") or [])
-        if effective_interval(probe):
-            computed = record_minutes(probe)
-            if computed <= 0:
-                return None, "休憩を除くと時間が0分以下になります。時刻と休憩を確かめてください"
-            if minutes and minutes != computed:
-                return None, (f"入力した時間（{fmt_minutes(minutes)}）と、時刻から計算した時間"
-                              f"（{fmt_minutes(computed)}、休憩を除く）が食い違っています。"
-                              "どちらか一方にそろえてください")
-            minutes = computed
-        if minutes <= 0:
-            return None, "時間が0分です。時刻か時間を入力してください"
-        body["minutes"] = minutes
+                return None, "時刻の形が正しくありません。HH:MMで入力してください"
+        labels = {"order": "勤務命令", "change": "勤務命令の変更",
+                  "sub": "振替・代休の指定", "taken": "取得した時間"}
+        for prefix, label in labels.items():
+            a, b_ = body.get(f"{prefix}_start"), body.get(f"{prefix}_end")
+            if bool(a) != bool(b_):
+                return None, f"{label}の開始と終了は、両方を入力してください"
+            if a:
+                piv = interval_minutes(a, b_, bool(body.get(f"{prefix}_end_next_day")))
+                if piv[1] <= piv[0]:
+                    return None, (f"{label}の終了が開始より前です。日をまたぐ場合は"
+                                  f"「{label}の終了は翌日」に印を付けてください")
+                if piv[1] - piv[0] >= 24 * 60:
+                    return None, f"{label}の開始から終了までが24時間以上です"
+        if body.get("change_start") and not body.get("order_start"):
+            return None, ("勤務命令の変更を入力する場合は、当初の勤務命令の"
+                          "開始と終了も入力してください")
         # 未来日の勤務日・時間外は実績として入力できない（振替・代休の予定は可）
         if kind in ("勤務日", "時間外") and d > today_jst():
             return None, ("未来の日付の記録は入力できません。実績は勤務した日に入力してください"
                           "（振替・代休の予定日は「取得の予定日」に入力できます）")
-        # 区分と曜日の食い違い（指摘4）
+        # 区分と曜日の食い違い
         day_type = body.get("day_type")
         if day_type == "勤務日" and d.weekday() >= 5:
             return None, "土曜・日曜は区分「勤務日」にはできません。週休日か休日を選んでください"
@@ -1020,14 +1177,32 @@ class Handler(SimpleHTTPRequestHandler):
                     date.fromisoformat(str(body[key]))
                 except ValueError:
                     return None, f"{label}が正しくありません。年-月-日で入力してください"
+        if body.get("sub_date") and not body.get("sub_start"):
+            return None, "振替・代休の指定日を入力したら、指定の開始と終了も入力してください"
         if kind == "振替・代休":
             if body.get("leave_kind") not in ("振替", "代休"):
                 return None, "振替か代休かを選んでください"
-            taken = body.get("taken_minutes", 0)
-            if not isinstance(taken, int) or taken < 0 or taken > minutes:
-                return None, "取得した時間は、元の休日出勤の時間以下で入力してください"
-            if taken > 0 and not body.get("taken_date"):
-                return None, "取得した時間を入力したら、取得した日も入力してください"
+            # 取得した時間も開始・終了から計算する（手入力の分は使わない）
+            taken_break = body.get("taken_break_minutes") or 0
+            if not isinstance(taken_break, int) or isinstance(taken_break, bool) \
+                    or taken_break < 0:
+                return None, "取得した時間の中の休憩は0以上の分で入力してください"
+            if body.get("taken_date") and not body.get("taken_start"):
+                return None, ("取得した日を入力したら、取得した時間の開始と終了も"
+                              "入力してください")
+            if body.get("taken_start") and not body.get("taken_date"):
+                return None, "取得した時間の開始・終了を入力したら、取得した日も入力してください"
+            taken = 0
+            if body.get("taken_start"):
+                tiv = interval_minutes(body["taken_start"], body["taken_end"],
+                                       bool(body.get("taken_end_next_day")))
+                taken = tiv[1] - tiv[0] - taken_break
+                if taken <= 0:
+                    return None, ("取得した時間から休憩を除くと0分以下になります。"
+                                  "時刻と休憩を確かめてください")
+            if taken > minutes:
+                return None, "取得した時間は、元の休日出勤の実際の時間以下で入力してください"
+            body["taken_minutes"] = taken
             if body.get("taken_date"):
                 try:
                     td = date.fromisoformat(str(body["taken_date"]))
@@ -1035,48 +1210,57 @@ class Handler(SimpleHTTPRequestHandler):
                     return None, "取得した日が正しくありません"
                 if td > today_jst():
                     return None, "取得した日が未来の日付です。予定は「取得の予定日」に入力してください"
-        # 同じ職員の同じ種類・同じ日の重なり（指摘4）
+        # 同じ職員の同じ日の実際の時間の重なり（種類をまたいでも二重に数えない）
         owner_id = existing["staff_id"] if existing else v["id"]
         others = [r for r in data["records"]
-                  if r["staff_id"] == owner_id and r["kind"] == kind
+                  if r["staff_id"] == owner_id
                   and r["date"] == d.isoformat() and r["status"] != "取り消し"
                   and (existing is None or r["id"] != existing["id"])]
-        if kind == "勤務日" and others:
+        if kind == "勤務日" and any(r["kind"] == "勤務日" for r in others):
             return None, "同じ日の勤務日の記録が既にあります。その記録を直してください"
-        if kind == "時間外" and others:
-            new_iv = effective_interval(probe)
-            for r in others:
-                old_iv = effective_interval(r)
-                if new_iv and old_iv:
-                    if new_iv[0] < old_iv[1] and old_iv[0] < new_iv[1]:
-                        return None, ("同じ日に時間が重なる時間外の記録が既にあります。"
-                                      "一覧で確かめて、その記録を直してください")
-                elif not new_iv and not old_iv:
-                    return None, ("同じ日の時間外の記録が既にあります。"
-                                  "時刻を入力するか、その記録を直してください")
+        for r in others:
+            old_iv = actual_interval(r)
+            if old_iv and iv[0] < old_iv[1] and old_iv[0] < iv[1]:
+                return None, (f"同じ日に時間が重なる{r['kind']}の記録が既にあります。"
+                              "一覧で確かめて、その記録を直してください")
         return d, None
 
     def ledger_fields(self, body, existing=None):
-        """帳票の項目（命令・変更・休憩・振替指定・命令者など）を取り出す。"""
+        """実際の時間・命令・変更・休憩・振替指定・命令者などを取り出す。"""
         src = dict(existing or {}); src.update(body)
-        fields = {
+        def breaks_out():
+            out = []
+            for b in src.get("breaks") or []:
+                if b.get("start") and b.get("end"):
+                    out.append({"start": b["start"], "end": b["end"],
+                                "end_next_day": bool(b.get("end_next_day")),
+                                "note": str(b.get("note", "") or "")})
+                elif isinstance(b.get("minutes"), int) and b["minutes"] > 0:
+                    out.append({"minutes": b["minutes"],
+                                "note": str(b.get("note", "") or "")})
+            return out
+        return {
             "day_type": src.get("day_type") or ("週休日" if src.get("holiday_work") else "勤務日"),
+            "start_time": src.get("start_time") or None,
+            "end_time": src.get("end_time") or None,
+            "end_next_day": bool(src.get("end_next_day")),
             "order_start": src.get("order_start") or None,
             "order_end": src.get("order_end") or None,
+            "order_end_next_day": bool(src.get("order_end_next_day")),
             "change_start": src.get("change_start") or None,
             "change_end": src.get("change_end") or None,
+            "change_end_next_day": bool(src.get("change_end_next_day")),
             "commander": str(src.get("commander", "") or ""),
-            "breaks": [{"start": b.get("start"), "end": b.get("end"),
-                        "note": str(b.get("note", "") or "")}
-                       for b in (src.get("breaks") or [])
-                       if b.get("start") and b.get("end")],
+            "breaks": breaks_out(),
             "sub_date": src.get("sub_date") or None,
             "sub_start": src.get("sub_start") or None,
             "sub_end": src.get("sub_end") or None,
+            "sub_end_next_day": bool(src.get("sub_end_next_day")),
             "taken_start": src.get("taken_start") or None,
             "taken_end": src.get("taken_end") or None,
+            "taken_end_next_day": bool(src.get("taken_end_next_day")),
+            "taken_break_minutes": src.get("taken_break_minutes") or 0,
         }
-        return fields
 
     def create_record(self, data, v, body):
         d, err = self.validate_record(data, v, body)
@@ -1091,19 +1275,16 @@ class Handler(SimpleHTTPRequestHandler):
             "csv_exported": False,
         }
         rec.update(self.ledger_fields(body))
+        rec["break_minutes"] = body.get("break_minutes", 0)
         rec["stamps"] = {}
         if body.get("worker_confirmed"):
             rec["stamps"]["従事者確認"] = {"by": v["id"],
                                            "at": now_jst().isoformat(timespec="seconds")}
             rec["stamps"]["起票"] = dict(rec["stamps"]["従事者確認"])
-        # 時刻がある記録は、休憩を除いた実働の分を正とする
-        if effective_interval(rec):
-            rec["minutes"] = record_minutes(rec)
+        # 実際の時間（終了−開始−休憩）を正とする
+        rec["minutes"] = record_minutes(rec)
         if body["kind"] == "勤務日":
-            rec.update({"start": body.get("start") or None,
-                        "end": body.get("end") or None,
-                        "break_minutes": body.get("break_minutes"),
-                        "holiday_work": bool(body.get("holiday_work"))})
+            rec.update({"holiday_work": bool(body.get("holiday_work"))})
         if body["kind"] == "振替・代休":
             days = data["settings"]["deadline_days"]
             rec.update({
@@ -1142,13 +1323,12 @@ class Handler(SimpleHTTPRequestHandler):
             return self.error(err)
         before = f"{rec['date']}、{fmt_minutes(rec['minutes'])}"
         rec.update(self.ledger_fields(body, existing=rec))
-        rec["date"] = d.isoformat(); rec["minutes"] = body.get("minutes", rec["minutes"])
-        if effective_interval(rec):
-            rec["minutes"] = record_minutes(rec)
+        rec["date"] = d.isoformat()
+        rec["minutes"] = record_minutes(rec)
+        rec["break_minutes"] = break_total_minutes(rec)
         rec["reason"] = str(body.get("reason", rec.get("reason", "")))
         if rec["kind"] == "勤務日":
             rec["holiday_work"] = bool(body.get("holiday_work", rec.get("holiday_work")))
-            rec["break_minutes"] = body.get("break_minutes", rec.get("break_minutes"))
         if rec["kind"] == "振替・代休":
             rec["taken_minutes"] = body.get("taken_minutes", rec.get("taken_minutes", 0))
             rec["taken_date"] = body.get("taken_date", rec.get("taken_date"))

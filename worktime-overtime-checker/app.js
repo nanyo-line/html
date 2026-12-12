@@ -172,7 +172,7 @@ async function loadRecords() {
     <tbody>${records.map((r) => `<tr>
       <td data-label="日付">${esc(r.date)}</td><td data-label="職員">${esc(r.staff_name)}</td>
       <td data-label="種類">${esc(r.kind)}${r.leave_kind ? `（${esc(r.leave_kind)}）` : ""}${r.holiday_work ? "・休日出勤" : ""}</td>
-      <td data-label="時間">${fmt(r.minutes)}</td>
+      <td data-label="時間">${r.start_time ? `${esc(r.start_time)}〜${r.end_next_day ? "翌日" : ""}${esc(r.end_time)}<br>` : ""}実際 ${fmt(r.minutes)}${r.break_minutes_total ? `<br>休憩 ${fmt(r.break_minutes_total)}を除く` : ""}${r.order_difference ? `<br><span class="tag tag-warn">命令と実際が違います（差 ${fmt(r.order_difference.diff_minutes)}）</span>` : ""}</td>
       <td data-label="状態"><span class="tag">${esc(r.status)}</span>${r.leave_status ? ` <span class="tag ${r.leave_status === "期限切れ" ? "tag-alert" : ""}">${esc(r.leave_status)}</span>` : ""}</td>
       <td data-label="期限・残り">${r.kind === "振替・代休"
         ? (r.deadline ? `期限 ${esc(r.deadline)}` : "期限は未確定") + `／残り ${fmt(r.remaining_minutes)}`
@@ -214,8 +214,7 @@ function catCells(cats) {
   const over = (cats["B_125"] || 0) + (cats["B_135"] || 0);
   const overNight = (cats["E_150"] || 0) + (cats["E_160"] || 0);
   return keys.map((k) => `<td class="col-num">${cats[k] ? fmtHours(cats[k]) : ""}</td>`).join("") +
-    `<td class="col-num">${over ? fmtHours(over) : ""}</td><td class="col-num">${overNight ? fmtHours(overNight) : ""}</td>` +
-    `<td class="col-num">${cats["時刻なし"] ? fmtHours(cats["時刻なし"]) : ""}</td>`;
+    `<td class="col-num">${over ? fmtHours(over) : ""}</td><td class="col-num">${overNight ? fmtHours(overNight) : ""}</td>`;
 }
 function renderOrderBook(book) {
   const s = book.staff, exp = s.expense || {};
@@ -239,17 +238,17 @@ function renderOrderBook(book) {
   const rows = book.rows.map((r) => `<tr>
     <td class="col-date">${esc(r.date.slice(5))}（${esc(r.weekday)}）<br>${esc(r.day_type)}<br>${esc(r.status)}${r.status !== "承認済み" ? "<br>（累計外）" : ""}<br>累計 ${fmtHours(r.cumulative_minutes)}</td>
     <td class="col-reason">${esc(r.reason)}</td>
-    <td class="col-order">命令 ${r.order_start ? `${esc(r.order_start)}〜${esc(r.order_end)}` : "―"}${r.change_start ? `<br>変更 ${esc(r.change_start)}〜${esc(r.change_end)}` : ""}<br>命令者 ${esc(r.commander || "―")}<br>従事者 ${stampText(r.stamps, "従事者確認")}</td>
+    <td class="col-order">実際 ${r.start_time ? `${esc(r.start_time)}〜${r.end_next_day ? "翌日" : ""}${esc(r.end_time)}` : "―"}（${fmt(r.minutes)}）<br>命令 ${r.order_start ? `${esc(r.order_start)}〜${r.order_end_next_day ? "翌日" : ""}${esc(r.order_end)}` : "―"}${r.change_start ? `<br>変更 ${esc(r.change_start)}〜${r.change_end_next_day ? "翌日" : ""}${esc(r.change_end)}` : ""}${r.order_difference ? `<br><span class="tag tag-warn">命令と実際が違います（差 ${fmt(r.order_difference.diff_minutes)}）</span>` : ""}<br>命令者 ${esc(r.commander || "―")}<br>従事者 ${stampText(r.stamps, "従事者確認")}</td>
     ${catCells(r.categories)}
     <td class="col-num">${r.weekly_excess_minutes === null ? "未確定" : fmtHours(r.weekly_excess_minutes)}</td>
     <td class="col-sub">${r.sub_date ? `${esc(r.sub_date)}<br>${esc(r.sub_start || "")}〜${esc(r.sub_end || "")}` : "―"}</td>
-    <td class="col-note">${(r.breaks || []).map((b) => `${esc(b.start)}〜${esc(b.end)} ${esc(b.note)}`).join("<br>") || "―"}</td>
+    <td class="col-note">${(r.breaks || []).map((b) => b.start ? `${esc(b.start)}〜${b.end_next_day ? "翌日" : ""}${esc(b.end)} ${esc(b.note)}` : `${fmt(b.minutes)} ${esc(b.note)}`).join("<br>") || "―"}</td>
     <td class="col-stamp">係長 ${stampText(r.stamps, "係長")}<br>課長補佐 ${stampText(r.stamps, "課長補佐")}<br>主務課長 ${stampText(r.stamps, "主務課長")}</td>
   </tr>`).join("");
   $("#orderbook").innerHTML = head + `<div class="ledger-wrap"><table class="ledger ledger-order">
-    <thead><tr><th>日付・区分<br>状態・累計</th><th>従事事務の内容</th><th>勤務命令・変更<br>命令者・従事者</th>
+    <thead><tr><th>日付・区分<br>状態・累計</th><th>従事事務の内容</th><th>実際・勤務命令・変更<br>命令者・従事者</th>
     <th>A<br>125%</th><th>B<br>150%</th><th>C<br>135%</th><th>D<br>160%</th>
-    <th>B<br>60超・通常</th><th>E<br>60超・深夜</th><th>時刻<br>なし</th>
+    <th>B<br>60超・通常</th><th>E<br>60超・深夜</th>
     <th>週超<br>0.25対象</th><th>振替・代休<br>の指定</th>
     <th>備考（休憩・休息等）</th><th>決裁</th></tr></thead>
     <tbody>${rows}</tbody>
@@ -258,7 +257,7 @@ function renderOrderBook(book) {
     <td>${book.weekly_excess_total === null ? "未確定" : fmtHours(book.weekly_excess_total)}</td>
     <td colspan="3">起票・確認・審査は各行の印と履歴で確認できます</td></tr>
     <tr><th colspan="3">承認待ち（仮の区分。給与CSVには入れません）</th>${catCells(book.totals_pending || {})}
-    <td colspan="4"></td></tr>
+    <td colspan="3"></td></tr>
     </tfoot>
     </table></div>
     <p class="note">区分の率と深夜（22時〜翌5時）、60時間の境目は、${esc(book.ledger_source)}によります。累計は承認済みの記録だけを数え、休日勤務を含めません（週休日の分は含めます。時間外勤務命令簿の留意事項）。承認前の行の区分は仮の表示で、給与CSVの区分と一致します。金額（時間単価・手当額）は計算しません。</p>`;
@@ -283,10 +282,10 @@ function renderLeaveBook(book) {
   }
   const rows = book.rows.map((r) => `<tr>
     <td>${esc(r.commander || "―")}</td>
-    <td>${esc(r.date)}<br>${r.order_start ? `${esc(r.order_start)}〜${esc(r.order_end)}` : "―"}</td>
+    <td>${esc(r.date)}<br>実際 ${r.start_time ? `${esc(r.start_time)}〜${r.end_next_day ? "翌日" : ""}${esc(r.end_time)}` : "―"}${r.order_start ? `<br>命令 ${esc(r.order_start)}〜${r.order_end_next_day ? "翌日" : ""}${esc(r.order_end)}` : ""}${r.order_difference ? `<br><span class="tag tag-warn">命令と実際が違います</span>` : ""}</td>
     <td>${fmtHours(r.minutes)}</td><td>${fmtHours(r.work_cumulative)}</td>
     <td>${esc(r.leave_kind)}<br>${r.taken_date ? esc(r.taken_date) : "未取得"}${
-      r.taken_start ? `<br>${esc(r.taken_start)}〜${esc(r.taken_end)}` : ""}</td>
+      r.taken_start ? `<br>${esc(r.taken_start)}〜${r.taken_end_next_day ? "翌日" : ""}${esc(r.taken_end)}` : ""}</td>
     <td>${fmtHours(r.taken_minutes || 0)}</td><td>${fmtHours(r.taken_cumulative)}</td>
     <td>${fmt(r.balance_minutes)}<br>（${fmtHours(r.balance_minutes)}時間）</td>
     <td>${stampText(r.stamps, "振替確認（本人）")}</td>
@@ -320,7 +319,15 @@ function renderBasis() {
   }).join("");
   $("#basis-box").innerHTML = `
     <p class="note">計算は分単位の整数で行い、入口では「○時間○分」、帳票では時間数（小数）で表示しています。未確定の数値は判定に使っていません。</p>
-    <p class="note">割増区分A125%・B150%・C135%・D160%、深夜22時〜翌5時、60時間の境目、週38時間45分超の割増0.25は、時間外勤務命令簿の様式（2026-12-12に本人が提供した帳票）が根拠です。累計は承認済みの記録だけを数え、休日勤務を含めません（週休日の分は含めます。同帳票の留意事項「累計時間には休日勤務を含めない」によります）。給与CSVも同じ母集団・同じ計算です。</p>
+    <p class="note">実際の時間は「終了−開始−休憩」で計算します。開始・終了が22時と翌5時の境目をまたぐ場合は、その境目で時間を分けて区分ごとに数えます。休憩が深夜帯にかかる場合は、休憩分をその帯から引きます。命令の時間と実際の時間が違う場合は、実際の時間で計算し、違いを一覧と帳票に示します。</p>
+    <table><thead><tr><th>区分（その日の区分）</th><th>通常（5時〜22時）</th><th>深夜（22時〜翌5時）</th></tr></thead>
+    <tbody>
+    <tr><td>勤務日</td><td>A 125%</td><td>B 150%</td></tr>
+    <tr><td>週休日・休日</td><td>C 135%</td><td>D 160%</td></tr>
+    <tr><td>月の累計（休日勤務を含めない）が60時間を超えた分</td><td>150%</td><td>175%</td></tr>
+    </tbody></table>
+    <p class="note">割増区分、深夜22時〜翌5時、60時間の境目、週38時間45分超の割増0.25は、時間外勤務命令簿の様式（2026-12-12に本人が提供した帳票）が根拠です。累計は承認済みの記録だけを数え、休日勤務を含めません（週休日の分は含めます。同帳票の留意事項「累計時間には休日勤務を含めない」によります）。給与CSVも同じ母集団・同じ計算です。</p>
+    <p class="note">日をまたいだ先（翌日）の区分の扱いは未確定です。現在は、記録の日付（開始した日）の区分を、翌日にかかる分にもそのまま使っています。条例・規則・マニュアルで確かめてから決めます。</p>
     <table><thead><tr><th>設定</th><th>値</th><th>根拠の出典</th><th>適用日</th></tr></thead>
     <tbody>${rows}</tbody></table>
     ${perRecord ? `<h3>記録ごとの区分の内訳（表示中の月）</h3><ul>${perRecord}</ul>` : ""}
@@ -382,6 +389,11 @@ function syncKindFields() {
     // data-kind="時間外 振替・代休" のように複数書ける
     el.hidden = !el.dataset.kind.split(" ").includes(kind);
   });
+  $("#actual-legend").textContent =
+    { "勤務日": "実際に働いた時間（通常勤務）",
+      "時間外": "実際に働いた時間（時間外）",
+      "振替・代休": "実際に働いた時間（休日出勤）" }[kind];
+  updateActualNote();
 }
 
 document.querySelector('#record-form [name="kind"]').addEventListener("change", syncKindFields);
@@ -408,39 +420,52 @@ $("#print-btn").addEventListener("click", () => printOnly("list-section"));
 $("#record-form").addEventListener("submit", async (e) => {
   e.preventDefault(); showError(""); showMessage("");
   const f = new FormData(e.target);
+  const breaks = [];
+  if (f.get("break_start") || f.get("break_end")) {
+    breaks.push({ start: f.get("break_start") || null,
+                  end: f.get("break_end") || null,
+                  end_next_day: f.get("break_end_next_day") === "on",
+                  note: f.get("break_note") || "" });
+  } else if (f.get("break_length")) {
+    breaks.push({ minutes: Number(f.get("break_length")),
+                  note: f.get("break_note") || "" });
+  }
   const body = {
     id: f.get("id") || undefined, kind: f.get("kind"), date: f.get("date"),
-    minutes: Number(f.get("hours")) * 60 + Number(f.get("mins")),
+    start_time: f.get("start_time") || null, end_time: f.get("end_time") || null,
+    end_next_day: f.get("end_next_day") === "on",
+    breaks,
     reason: f.get("reason"),
-    break_minutes: f.get("break_minutes") === "" ? null : Number(f.get("break_minutes")),
     holiday_work: f.get("holiday_work") === "on",
     leave_kind: f.get("leave_kind"),
     planned_date: f.get("planned_date") || null,
     taken_date: f.get("taken_date") || null,
-    taken_minutes: Number(f.get("taken_minutes") || 0),
+    taken_break_minutes: Number(f.get("taken_break_minutes") || 0),
     day_type: f.get("day_type"), commander: f.get("commander"),
     order_start: f.get("order_start") || null, order_end: f.get("order_end") || null,
+    order_end_next_day: f.get("order_end_next_day") === "on",
     change_start: f.get("change_start") || null, change_end: f.get("change_end") || null,
-    breaks: (f.get("break_start") && f.get("break_end"))
-      ? [{ start: f.get("break_start"), end: f.get("break_end"), note: f.get("break_note") || "" }] : [],
+    change_end_next_day: f.get("change_end_next_day") === "on",
     worker_confirmed: f.get("worker_confirmed") === "on",
     sub_date: f.get("sub_date") || null, sub_start: f.get("sub_start") || null,
     sub_end: f.get("sub_end") || null,
+    sub_end_next_day: f.get("sub_end_next_day") === "on",
     taken_start: f.get("taken_start") || null, taken_end: f.get("taken_end") || null,
+    taken_end_next_day: f.get("taken_end_next_day") === "on",
   };
   try {
     await api(body.id ? "/api/records/update" : "/api/records", body);
     showMessage(body.id ? "記録を直しました。" : "記録を入力しました。幹部職員の承認をお待ちください。");
     e.target.reset(); e.target.elements.id.value = "";
     $("#record-submit").textContent = "入力する";
-    $("#record-cancel-edit").hidden = true; syncKindFields();
+    $("#record-cancel-edit").hidden = true; syncKindFields(); updateActualNote();
     await refresh();
   } catch (err) { showError(err.message); }
 });
 $("#record-cancel-edit").addEventListener("click", () => {
   const form = $("#record-form"); form.reset(); form.elements.id.value = "";
   $("#record-submit").textContent = "入力する";
-  $("#record-cancel-edit").hidden = true; syncKindFields();
+  $("#record-cancel-edit").hidden = true; syncKindFields(); updateActualNote();
 });
 
 $("#record-list").addEventListener("click", async (e) => {
@@ -463,14 +488,14 @@ $("#record-list").addEventListener("click", async (e) => {
       const form = $("#record-form");
       form.elements.id.value = r.id; form.elements.kind.value = r.kind;
       form.elements.date.value = r.date;
-      form.elements.hours.value = Math.floor(r.minutes / 60);
-      form.elements.mins.value = r.minutes % 60;
+      form.elements.start_time.value = r.start_time || "";
+      form.elements.end_time.value = r.end_time || "";
+      form.elements.end_next_day.checked = !!r.end_next_day;
       form.elements.reason.value = r.reason || "";
       if (r.leave_kind) form.elements.leave_kind.value = r.leave_kind;
       form.elements.planned_date.value = r.planned_date || "";
       form.elements.taken_date.value = r.taken_date || "";
-      form.elements.taken_minutes.value = r.taken_minutes || 0;
-      form.elements.break_minutes.value = r.break_minutes ?? "";
+      form.elements.taken_break_minutes.value = r.taken_break_minutes || 0;
       form.elements.holiday_work.checked = !!r.holiday_work;
       form.elements.worker_confirmed.checked = !!(r.stamps && r.stamps["従事者確認"]);
       form.elements.day_type.value = r.day_type || "勤務日";
@@ -478,12 +503,17 @@ $("#record-list").addEventListener("click", async (e) => {
       for (const k of ["order_start", "order_end", "change_start", "change_end",
                        "sub_date", "sub_start", "sub_end", "taken_start", "taken_end"])
         form.elements[k].value = r[k] || "";
+      for (const k of ["order_end_next_day", "change_end_next_day",
+                       "sub_end_next_day", "taken_end_next_day"])
+        form.elements[k].checked = !!r[k];
       const br = (r.breaks || [])[0] || {};
       form.elements.break_start.value = br.start || "";
       form.elements.break_end.value = br.end || "";
+      form.elements.break_end_next_day.checked = !!br.end_next_day;
+      form.elements.break_length.value = br.minutes ?? "";
       form.elements.break_note.value = br.note || "";
       $("#record-submit").textContent = "直して保存する";
-      $("#record-cancel-edit").hidden = false; syncKindFields();
+      $("#record-cancel-edit").hidden = false; syncKindFields(); updateActualNote();
       $("#input-section").scrollIntoView();
     } else if (btn.dataset.act === "approve") {
       await api("/api/records/approve", { id: r.id });
@@ -633,31 +663,112 @@ function printOnly(sectionId) {
 $("#orderbook-print").addEventListener("click", () => printOnly("orderbook-section"));
 $("#leavebook-print").addEventListener("click", () => printOnly("leavebook-section"));
 
-function syncMinutesFromTimes() {
-  const form = $("#record-form");
-  const start = form.elements.change_start.value || form.elements.order_start.value;
-  const end = form.elements.change_end.value || form.elements.order_end.value;
-  if (!start || !end) return;
-  const toMin = (s) => { const [h, m] = s.split(":").map(Number); return h * 60 + m; };
-  let total = toMin(end) - toMin(start);
-  if (total < 0) total += 24 * 60;
-  const bs = form.elements.break_start.value, be = form.elements.break_end.value;
-  if (bs && be) {
-    let b = toMin(be) - toMin(bs);
-    if (b < 0) b += 24 * 60;
-    total -= b;
+function toMin(s) { const [h, m] = s.split(":").map(Number); return h * 60 + m; }
+function intervalOf(start, end, nextDay) {
+  if (!start || !end) return null;
+  const a = toMin(start); let b = toMin(end);
+  if (nextDay) b += 24 * 60;
+  return [a, b];
+}
+// 22時と翌5時の境目で分け、休憩はかかった帯から引く（サーバーと同じ計算）
+function categoryBreakdown(start, end, nextDay, breaks, dayType) {
+  const iv = intervalOf(start, end, nextDay);
+  if (!iv || iv[1] <= iv[0]) return null;
+  const [a, b] = iv;
+  const points = new Set([a, b]);
+  for (const boundary of [5 * 60, 22 * 60, 24 * 60, 29 * 60, 46 * 60])
+    if (a < boundary && boundary < b) points.add(boundary);
+  const timed = [];
+  let lengthOnly = 0;
+  for (const br of breaks) {
+    if (br.start && br.end) {
+      let [bs, be] = intervalOf(br.start, br.end, br.end_next_day);
+      while (be <= a) { bs += 24 * 60; be += 24 * 60; }
+      timed.push([bs, be]);
+      for (const pt of [bs, be]) if (a < pt && pt < b) points.add(pt);
+    } else if (br.minutes) lengthOnly += br.minutes;
   }
-  if (total > 0) {
-    form.elements.hours.value = Math.floor(total / 60);
-    form.elements.mins.value = total % 60;
-    $("#minutes-note").textContent =
-      `時刻から計算した時間は ${fmt(total)} です（休憩を除く）。時間の欄にも同じ値を入れました。`;
+  const cats = {};
+  const ordered = [...points].sort((x, y) => x - y);
+  for (let i = 0; i + 1 < ordered.length; i++) {
+    const [x, y] = [ordered[i], ordered[i + 1]];
+    if (y <= x) continue;
+    const mid = (x + y) / 2;
+    if (timed.some(([bs, be]) => bs <= mid && mid < be)) continue;
+    const clock = mid % (24 * 60);
+    const night = clock >= 22 * 60 || clock < 5 * 60;
+    const key = dayType === "勤務日" ? (night ? "B150%" : "A125%")
+                                    : (night ? "D160%" : "C135%");
+    cats[key] = (cats[key] || 0) + (y - x);
+  }
+  const gross = b - a;
+  const breakTotal = timed.reduce((t, [bs, be]) => t + (be - bs), 0) + lengthOnly;
+  return { gross, breakTotal, actual: gross - breakTotal, cats, lengthOnly,
+           crossesMidnight: b > 24 * 60 };
+}
+function updateActualNote() {
+  const form = $("#record-form");
+  if (!form || !form.elements.start_time) return;
+  const el = form.elements;
+  const breaks = [];
+  if (el.break_start.value || el.break_end.value)
+    breaks.push({ start: el.break_start.value, end: el.break_end.value,
+                  end_next_day: el.break_end_next_day.checked });
+  else if (el.break_length.value)
+    breaks.push({ minutes: Number(el.break_length.value) });
+  const r = categoryBreakdown(el.start_time.value, el.end_time.value,
+    el.end_next_day.checked, breaks, el.day_type.value);
+  const note = $("#actual-note");
+  if (!el.start_time.value || !el.end_time.value) {
+    note.textContent = "開始時間と終了時間を入れると、実際の時間（終了−開始−休憩）と、割増区分の内訳がここに出ます。";
+  } else if (!r) {
+    note.textContent = "終了時間が開始時間より前です。日をまたぐ場合は「終了は翌日」に印を付けてください。";
+  } else if (r.actual <= 0) {
+    note.textContent = `開始から終了までは${fmt(r.gross)}、休憩は${fmt(r.breakTotal)}です。休憩を除くと実際の時間が0分以下になります。時刻と休憩を確かめてください。`;
+  } else {
+    const cats = Object.entries(r.cats).map(([k, v]) => `${k} ${fmt(v)}`).join("、");
+    note.textContent =
+      `開始から終了までは${fmt(r.gross)}${r.crossesMidnight ? "（日をまたぎます）" : ""}、` +
+      `休憩は${fmt(r.breakTotal)}、実際の時間は${fmt(r.actual)}です。` +
+      (el.kind.value === "勤務日" && el.day_type.value === "勤務日"
+        ? "" : `区分の内訳は ${cats} です（22時と翌5時の境目で分け、休憩はかかった帯から引いています）。`) +
+      (r.lengthOnly ? "休憩の長さだけでは、深夜にかかる分が分からないため、区分の内訳には休憩を反映していません。" : "") +
+      (r.crossesMidnight ? "翌日にかかる分の区分は、開始した日の区分で数えています（翌日の区分の扱いは未確定です）。" : "");
+  }
+  // 命令と実際の違い
+  const orderIv = intervalOf(el.change_start.value || el.order_start.value,
+    el.change_end.value || el.order_end.value,
+    el.change_start.value ? el.change_end_next_day.checked
+                           : el.order_end_next_day.checked);
+  const actualIv = intervalOf(el.start_time.value, el.end_time.value,
+                              el.end_next_day.checked);
+  const diffNote = $("#order-diff-note");
+  if (diffNote) {
+    diffNote.textContent = (orderIv && actualIv &&
+        (orderIv[0] !== actualIv[0] || orderIv[1] !== actualIv[1]))
+      ? `命令の時間（${fmt(orderIv[1] - orderIv[0])}）と実際の時間（${fmt(actualIv[1] - actualIv[0])}、休憩を引く前）が違います。計算は実際の時間で行います。命令が変わった場合は、変更の欄に入力してください。`
+      : "";
+  }
+  // 取得した時間
+  const takenIv = intervalOf(el.taken_start.value, el.taken_end.value,
+                             el.taken_end_next_day.checked);
+  const takenNote = $("#taken-note");
+  if (takenNote) {
+    takenNote.textContent = takenIv
+      ? `取得した時間は、休憩${fmt(Number(el.taken_break_minutes.value || 0))}を除いて${fmt(takenIv[1] - takenIv[0] - Number(el.taken_break_minutes.value || 0))}です。`
+      : "";
   }
 }
-for (const name of ["order_start", "order_end", "change_start", "change_end",
-                    "break_start", "break_end"])
+for (const name of ["kind", "day_type", "start_time", "end_time", "end_next_day",
+                    "break_start", "break_end", "break_end_next_day",
+                    "break_length", "order_start", "order_end",
+                    "order_end_next_day", "change_start", "change_end",
+                    "change_end_next_day", "taken_start", "taken_end",
+                    "taken_end_next_day", "taken_break_minutes"])
   document.querySelector(`#record-form [name="${name}"]`)
-    .addEventListener("change", syncMinutesFromTimes);
+    .addEventListener("change", updateActualNote);
+document.querySelectorAll("#record-form input, #record-form select")
+  .forEach((el) => el.addEventListener("input", updateActualNote));
 
 async function changePassword(form, errorEl) {
   const f = new FormData(form);
