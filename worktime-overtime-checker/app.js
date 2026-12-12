@@ -3,15 +3,34 @@ const $ = (s) => document.querySelector(s);
 let me = null, summary = null, records = [];
 
 const SETTING_LABELS = {
-  weekly_frame_minutes: "週の枠（分）",
-  overtime_cap_minutes: "時間外の上限（分）",
-  alert_warning_minutes: "アラートの警告の境目（分）",
+  weekly_frame_minutes: "週の枠",
+  overtime_cap_minutes: "時間外の上限",
+  alert_warning_minutes: "アラートの警告の境目",
   deadline_days: "振替・代休の期限（元の休日出勤から何日後か）",
-  week_start_weekday: "週の起算日（月=0〜日=6）",
+  week_start_weekday: "週の起算日",
   rounding_rule: "時間の丸めの決まり（文字）",
   break_rule: "休憩の決まり（文字）",
   fiscal_start_month: "年度の始まる月",
 };
+const WEEKDAY_NAMES = ["月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日", "日曜日"];
+function settingValueText(key, value) {
+  if (value === null || value === undefined) return "未確定";
+  if (key.endsWith("_minutes")) return fmt(value);
+  if (key === "week_start_weekday") return WEEKDAY_NAMES[value] ?? String(value);
+  if (key === "deadline_days") return `${value}日後`;
+  if (key === "fiscal_start_month") return `${value}月`;
+  return String(value);
+}
+function jpDate(iso) {
+  if (!iso) return "";
+  const [y, m, d] = String(iso).slice(0, 10).split("-").map(Number);
+  return `${y}年${m}月${d}日`;
+}
+function jpDateTime(iso) {
+  if (!iso) return "";
+  const m = String(iso).match(/^(\d+)-(\d+)-(\d+)T(\d+):(\d+)/);
+  return m ? `${Number(m[2])}月${Number(m[3])}日 ${Number(m[4])}時${m[5]}分` : String(iso);
+}
 
 function fmt(min) {
   if (min === null || min === undefined) return "未確定";
@@ -48,8 +67,11 @@ async function refresh() {
   $("#user-box").hidden = false;
   $("#user-name").textContent = `${me.name}さん（${me.role}／${me.dept}）`;
   $("#payroll-section").hidden = me.role !== "給与担当";
+  $("#toc-payroll").hidden = me.role !== "給与担当";
   renderSummary();
+  renderBookStaff();
   await loadRecords();
+  await loadBooks();
   renderBasis();
   if (me.role === "給与担当") { renderSettings(); await loadStaff(); }
   await loadHistory();
@@ -59,33 +81,59 @@ function renderSummary() {
   const band = $("#band");
   if (summary.band.length) {
     band.innerHTML = "<p>判断が要る状態があります</p>" +
-      summary.band.map((b) => `<p>・${esc(b)}</p>`).join("");
+      summary.band.map((b) => `<p>・${esc(b)}</p>`).join("") +
+      '<p><a href="#list-section">記録の一覧で確かめる</a></p>';
     band.hidden = false;
   } else {
-    band.hidden = true; // 判断待ちが残るときは安心表示を出さない。無いときも帯は出さない
+    band.hidden = true;
   }
-  const undecided = summary.undecided_settings.length
-    ? "制度の数値の一部が未確定のため、上限のアラートと期限の判定は行っていません。未確定の項目は「計算の根拠」で確認できます。"
+  const undecidedKeys = summary.undecided_settings;
+  const undecided = undecidedKeys.length
+    ? `制度の数値の一部（${undecidedKeys.map((k) => SETTING_LABELS[k] || k).join("、")}）が未確定です。` +
+      "未確定の項目に関わる判定は行っていません。詳しくは「計算の根拠」で確認できます。"
     : "";
-  $("#summary-note").textContent = `今日は ${summary.today}（日本時間）です。${undecided}`;
+  $("#summary-note").textContent =
+    `今日は${jpDate(summary.today)}（日本時間）です。${undecided}` +
+    (me.role === "給与担当" ? "給与担当の画面には、承認済みの記録だけが出ます。" : "");
   $("#summary-cards").innerHTML = summary.people.map((p) => `
-    <article class="card">
-      <h3>${esc(p.staff.name)}さん（${esc(p.staff.dept)}）</h3>
+    <article class="card${p.is_self ? " self" : ""}">
+      <h3>${esc(p.staff.name)}さん（${esc(p.staff.dept)}）${p.is_self ? "（あなた）" : ""}</h3>
+      <p class="sub">今月の時間外（今日まで）</p>
+      <p class="big">${fmt(p.month_overtime_minutes)}</p>
       <dl>
-        <dt>今週の勤務</dt><dd>${p.week_period
-          ? `${esc(p.week_period[0])}〜${esc(p.week_period[1])}：${fmt(p.week_total_minutes)}（枠との差 ${fmt(p.week_diff_minutes)}）`
-          : "未確定（週の起算日が決まっていません）"}</dd>
-        <dt>今月の時間外</dt><dd>${esc(p.month_period[0])}〜${esc(p.month_period[1])}：${fmt(p.month_overtime_minutes)}
-          ${p.overtime_cap_minutes === null ? "（上限は未確定）"
-            : `（上限 ${fmt(p.overtime_cap_minutes)}、残り ${fmt(p.overtime_remaining_minutes)}）`}
+        <dt>内訳</dt><dd>承認済み ${fmt(p.month_overtime_approved_minutes)}／承認待ち ${fmt(p.month_overtime_pending_minutes)}${p.month_overtime_future_minutes ? `／未来の予定 ${fmt(p.month_overtime_future_minutes)}` : ""}</dd>
+        <dt>上限</dt><dd>${p.overtime_cap_minutes === null ? "未確定"
+          : `${fmt(p.overtime_cap_minutes)}（残り ${fmt(p.overtime_remaining_minutes)}）`}
           ${p.alert_level && p.alert_level !== "通常"
             ? `<span class="tag ${p.alert_level === "超過" ? "tag-alert" : "tag-warn"}">${esc(p.alert_level)}</span>` : ""}</dd>
+        <dt>今週の勤務</dt><dd>${p.week_period
+          ? `${jpDate(p.week_period[0])}〜${jpDate(p.week_period[1])}のうち今日まで ${fmt(p.week_total_minutes)}（枠との差 ${fmt(p.week_diff_minutes)}）`
+          : "未確定（週の起算日）"}</dd>
         <dt>振替・代休</dt><dd>期限が近い ${p.leave_near_ids.length}件／期限切れ ${p.leave_expired_ids.length}件</dd>
-        <dt>承認待ち</dt><dd>${p.pending_count}件</dd>
+        ${me.role === "給与担当" ? "" : `<dt>承認待ち</dt><dd>${p.pending_count}件${p.returned_count ? `（うち差し戻し ${p.returned_count}件）` : ""}</dd>`}
       </dl>
     </article>`).join("") || '<p class="empty">表示できる職員がいません。</p>';
 }
 
+function stampButtons(r) {
+  const prog = r.stamp_progress || { stages: [], done: [], missing: [] };
+  const mine = r.staff_id === me.id;
+  const titleStage = { "課長": "主務課長", "課長補佐": "課長補佐", "係長": "係長" }[me.title];
+  const can = (stage) => {
+    if (prog.done.includes(stage) || r.status === "取り消し") return false;
+    if (["起票", "従事者確認", "振替確認（本人）"].includes(stage)) return mine;
+    if (["係長", "課長補佐", "主務課長"].includes(stage))
+      return me.role === "幹部職員" && titleStage === stage && !mine;
+    if (stage === "審査") return me.role === "給与担当" && r.status === "承認済み";
+    if (stage === "未消化分振替確認") return mine || me.role === "幹部職員";
+    return false; // 「確認」は承認ボタンで行う
+  };
+  const btns = prog.missing.filter(can).map((stage) =>
+    `<button type="button" class="btn btn-sub btn-small" data-stamp="${esc(stage)}" data-id="${r.id}">「${esc(stage)}」に印を付ける</button>`);
+  return `<p class="progress">印の進み具合 ${prog.done.length}／${prog.stages.length}` +
+    (prog.missing.length ? `（まだ: ${prog.missing.map(esc).join("、")}）` : "（そろっています）") +
+    `</p>` + (btns.length ? `<div class="stamp-btns">${btns.join(" ")}</div>` : "");
+}
 function recordActions(r) {
   const btns = [];
   const mine = r.staff_id === me.id;
@@ -108,7 +156,7 @@ async function loadRecords() {
     `勤務時間・時間外・振替休日 一覧（対象: ${month || "全期間"}／印刷した人: ${me.name}さん）`;
   if (!records.length) {
     $("#record-list").innerHTML =
-      '<p class="empty">記録がまだありません。上の「記録の入力」から1件ずつ入力してください。</p>';
+      '<p class="empty">記録がまだありません。<a href="#input-section">記録の入力</a>から1件ずつ入力してください。対象の月を変えると、他の月の記録が見えます。</p>';
     return;
   }
   $("#record-list").innerHTML = `<table>
@@ -121,23 +169,153 @@ async function loadRecords() {
       <td>${r.kind === "振替・代休"
         ? (r.deadline ? `期限 ${esc(r.deadline)}` : "期限は未確定") + `／残り ${fmt(r.remaining_minutes)}`
         : ""}</td>
-      <td>${esc(r.reason)}</td>
-      <td class="no-print">${recordActions(r)}</td></tr>`).join("")}
-    </tbody></table>
-    <div id="reason-area"></div>`;
+      <td>${esc(r.reason)}${r.return_reason ? `<br><span class="tag tag-warn">差し戻しの理由: ${esc(r.return_reason)}</span>` : ""}</td>
+      <td class="no-print">${recordActions(r)}${stampButtons(r)}</td></tr>`).join("")}
+    </tbody></table>`;
+}
+
+function fmtHours(min) {
+  // 帳票の時間数表示（小数）。内部は分単位の整数のまま
+  if (min === null || min === undefined) return "未確定";
+  return (min / 60).toFixed(2).replace(/\.?0+$/, "");
+}
+function stampText(stamps, stage) {
+  const s = (stamps || {})[stage];
+  return s ? `${esc(s.by_name || s.by)}<br>${esc(jpDate(s.at))}` : "―（まだ）";
+}
+function renderBookStaff() {
+  const sel = $("#book-staff");
+  const current = sel.value;
+  sel.innerHTML = summary.people.map((p) =>
+    `<option value="${esc(p.staff.id)}">${esc(p.staff.name)}さん（${esc(p.staff.dept)}）</option>`).join("");
+  if (current && summary.people.some((p) => p.staff.id === current)) sel.value = current;
+  if (!$("#book-month").value) $("#book-month").value = summary.today.slice(0, 7);
+}
+async function loadBooks() {
+  const staffId = $("#book-staff").value || me.id;
+  const month = $("#book-month").value || summary.today.slice(0, 7);
+  const [ob, lb] = await Promise.all([
+    api(`/api/orderbook?staff_id=${encodeURIComponent(staffId)}&month=${month}`),
+    api(`/api/leavebook?staff_id=${encodeURIComponent(staffId)}&month=${month}`),
+  ]);
+  renderOrderBook(ob.book);
+  renderLeaveBook(lb.book);
+}
+function catCells(cats) {
+  const keys = ["A", "B", "C", "D"];
+  const over = (cats["B_125"] || 0) + (cats["B_135"] || 0);
+  const overNight = (cats["E_150"] || 0) + (cats["E_160"] || 0);
+  return keys.map((k) => `<td>${cats[k] ? fmtHours(cats[k]) : ""}</td>`).join("") +
+    `<td>${over ? fmtHours(over) : ""}</td><td>${overNight ? fmtHours(overNight) : ""}</td>` +
+    `<td>${cats["時刻なし"] ? fmtHours(cats["時刻なし"]) : ""}</td>`;
+}
+function renderOrderBook(book) {
+  const s = book.staff, exp = s.expense || {};
+  const head = `<div class="ledger-head">
+    <h3>時間外勤務命令簿【${esc(book.form)}】 ${esc(book.month)}</h3>
+    ${book.near_sixty && book.form === "60時間以下用"
+      ? '<p class="band">月の累計が60時間に近づいています。60時間を超えると60時間超用の形（追加の割増）になります。</p>' : ""}
+    <table class="ledger"><tbody>
+    <tr><th>会計</th><td>${esc(exp.account || "未記入")}</td><th>款・項・目</th>
+      <td>${esc(exp.kan || "―")}・${esc(exp.kou || "―")}・${esc(exp.moku || "―")}</td>
+      <th>事業</th><td>${esc(exp.business || "未記入")}</td><th>予算所属</th><td>${esc(exp.budget_dept || "未記入")}</td></tr>
+    <tr><th>課</th><td>${esc(s.dept)}</td><th>職員番号</th><td>${esc(s.id)}</td>
+      <th>氏名</th><td>${esc(s.name)}</td><th>職</th><td>${esc(s.title || "未記入")}</td></tr>
+    <tr><th>決裁</th><td colspan="7">主務課長／課長補佐／係長（各行の印の欄に表示）</td></tr>
+    </tbody></table></div>`;
+  if (!book.rows.length) {
+    $("#orderbook").innerHTML = head +
+      '<p class="empty">この月の時間外の記録はありません。<a href="#input-section">記録の入力</a>から入力してください。</p>';
+    return;
+  }
+  const rows = book.rows.map((r) => `<tr>
+    <td>${esc(r.date.slice(5))}（${esc(r.weekday)}）<br>${esc(r.day_type)}</td>
+    <td>${esc(r.status)}${r.status !== "承認済み" ? "<br>（累計に入れていません）" : ""}<br>累計 ${fmtHours(r.cumulative_minutes)}時間</td>
+    <td>${esc(r.reason)}</td>
+    <td>${r.order_start ? `${esc(r.order_start)}〜${esc(r.order_end)}` : "―"}<br>命令者 ${esc(r.commander || "―")}</td>
+    <td>${stampText(r.stamps, "従事者確認")}</td>
+    <td>${r.change_start ? `${esc(r.change_start)}〜${esc(r.change_end)}` : "―"}</td>
+    ${catCells(r.categories)}
+    <td>${r.weekly_excess_minutes === null ? "未確定" : fmtHours(r.weekly_excess_minutes)}</td>
+    <td>${r.sub_date ? `${esc(r.sub_date)}<br>${esc(r.sub_start || "")}〜${esc(r.sub_end || "")}` : "―"}</td>
+    <td>${(r.breaks || []).map((b) => `${esc(b.start)}〜${esc(b.end)} ${esc(b.note)}`).join("<br>") || "―"}</td>
+    <td>${esc(r.status)}<br>係長 ${stampText(r.stamps, "係長")}<br>課長補佐 ${stampText(r.stamps, "課長補佐")}<br>主務課長 ${stampText(r.stamps, "主務課長")}</td>
+  </tr>`).join("");
+  const totals = book.totals;
+  $("#orderbook").innerHTML = head + `<div class="ledger-wrap"><table class="ledger">
+    <thead><tr><th>日付・区分</th><th>状態・累計</th><th>従事事務の内容</th><th>勤務命令</th><th>従事者</th>
+    <th>勤務命令の変更</th><th>A125%</th><th>B150%</th><th>C135%</th><th>D160%</th>
+    <th>B 60時間超・通常</th><th>E 60時間超・深夜</th><th>時刻なし</th>
+    <th>週38時間45分超割増0.25対象</th><th>振替・代休の指定</th>
+    <th>備考（休憩・休息等）</th><th>決裁</th></tr></thead>
+    <tbody>${rows}</tbody>
+    <tfoot><tr><th colspan="6">合計（時間数。承認待ちの行も含む。累計は承認済みだけ）</th>${catCells(totals)}
+    <td>${book.weekly_excess_total === null ? "未確定（週の起算日）" : fmtHours(book.weekly_excess_total)}</td>
+    <td colspan="3">起票・確認・審査は各行の印と履歴で確認できます</td></tr></tfoot>
+    </table></div>
+    <p class="note">区分の率と深夜（22時〜翌5時）、60時間の境目は、${esc(book.ledger_source)}によります。累計は承認済みの記録だけを数え、休日勤務を含めません（週休日の分は含めます。時間外勤務命令簿の留意事項）。承認前の行の区分は仮の表示で、給与CSVの区分と一致します。金額（時間単価・手当額）は計算しません。</p>`;
+}
+function renderLeaveBook(book) {
+  const s = book.staff;
+  const nextDeadline = book.rows.filter((r) => r.deadline && r.balance_minutes > 0)
+    .map((r) => r.deadline).sort()[0];
+  const head = `<div class="ledger-head"><h3>振替等命令（代休日指定）確認簿 ${esc(book.month)}</h3>
+    <p class="big">あと取れる振替・代休は ${fmt(book.undigested_minutes)}${nextDeadline ? `（いちばん近い期限 ${jpDate(nextDeadline)}）` : "（期限は未確定）"}</p>
+    <p class="note">帳票の数字は時間数（小数、例: 7.75時間）で示しています。入口と一覧は「○時間○分」です。</p>
+    <table class="ledger"><tbody><tr>
+    <th>所属（係）</th><td>${esc(s.dept)}</td><th>職</th><td>${esc(s.title || "未記入")}</td>
+    <th>氏名</th><td>${esc(s.name)}</td>
+    <th>前月までの未消化分（繰り越し）</th><td>${fmtHours(book.carryover_minutes)}時間</td>
+    <th>未消化分 合計</th><td>${fmtHours(book.undigested_minutes)}時間</td>
+    </tr></tbody></table></div>`;
+  if (!book.rows.length) {
+    $("#leavebook").innerHTML = head +
+      '<p class="empty">この月の振替・代休の記録はありません。休日出勤をしたら、<a href="#input-section">記録の入力</a>で振替・代休として入力してください。</p>';
+    return;
+  }
+  const rows = book.rows.map((r) => `<tr>
+    <td>${esc(r.commander || "―")}</td>
+    <td>${esc(r.date)}<br>${r.order_start ? `${esc(r.order_start)}〜${esc(r.order_end)}` : "―"}</td>
+    <td>${fmtHours(r.minutes)}</td><td>${fmtHours(r.work_cumulative)}</td>
+    <td>${esc(r.leave_kind)}<br>${r.taken_date ? esc(r.taken_date) : "未取得"}${
+      r.taken_start ? `<br>${esc(r.taken_start)}〜${esc(r.taken_end)}` : ""}</td>
+    <td>${fmtHours(r.taken_minutes || 0)}</td><td>${fmtHours(r.taken_cumulative)}</td>
+    <td>${fmt(r.balance_minutes)}<br>（${fmtHours(r.balance_minutes)}時間）</td>
+    <td>${stampText(r.stamps, "振替確認（本人）")}</td>
+    <td>${stampText(r.stamps, "未消化分振替確認")}</td>
+    <td>課長 ${stampText(r.stamps, "主務課長")}<br>課長補佐 ${stampText(r.stamps, "課長補佐")}<br>係長 ${stampText(r.stamps, "係長")}</td>
+    <td>${esc(r.leave_status || "")}${r.deadline ? `<br>期限 ${esc(r.deadline)}` : "<br>期限は未確定"}</td>
+  </tr>`).join("");
+  $("#leavebook").innerHTML = head + `<div class="ledger-wrap"><table class="ledger">
+    <thead><tr><th>命令者</th><th>勤務 日付・時間</th><th>時間数</th><th>累計</th>
+    <th>振替 日付・時間</th><th>時間数</th><th>累計</th><th>差引時間数</th>
+    <th>振替確認（本人）</th><th>未消化分振替確認</th><th>決裁検印</th><th>状態・期限</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`;
 }
 
 function renderBasis() {
   const rows = Object.entries(summary.settings).map(([key, v]) => `<tr>
     <td>${esc(SETTING_LABELS[key] || key)}</td>
-    <td>${v.value === null ? "未確定" : esc(v.value)}</td>
-    <td>${esc(v.source)}</td><td>${esc(v.effective || "未定")}</td></tr>`).join("");
+    <td>${esc(settingValueText(key, v.value))}</td>
+    <td>${esc(v.source)}</td><td>${esc(v.effective ? jpDate(v.effective) : "未定")}</td></tr>`).join("");
   const leaveBasis = records.filter((r) => r.kind === "振替・代休")
-    .map((r) => `<li>${esc(r.staff_name)}さん ${esc(r.date)} の休日出勤：${esc(r.deadline_basis || "")}</li>`).join("");
+    .map((r) => `<li>${esc(r.staff_name)}さん ${jpDate(r.date)} の休日出勤：${esc(r.deadline_basis || "")}</li>`).join("");
+  const catLabels = { A: "A125%（勤務日・通常）", B: "B150%（勤務日・深夜）",
+    C: "C135%（週休日・休日・通常）", D: "D160%（週休日・休日・深夜）",
+    B_125: "B（60時間超・通常150%）", B_135: "B（60時間超・通常150%）",
+    E_150: "E（60時間超・深夜175%）", E_160: "E（60時間超・深夜175%）",
+    "時刻なし": "時刻なし（区分未定）" };
+  const perRecord = records.filter((r) => r.kind === "時間外").map((r) => {
+    const cats = Object.entries(r.categories || {})
+      .map(([k, v]) => `${catLabels[k] || k} ${fmt(v)}`).join("、") || "なし";
+    return `<li>${esc(r.staff_name)}さん ${jpDate(r.date)}（${esc(r.day_type || "")}、${esc(r.status)}）：${cats}</li>`;
+  }).join("");
   $("#basis-box").innerHTML = `
-    <p class="note">計算は分単位の整数で行い、表示のときだけ「○時間○分」に直しています。未確定の数値は判定に使っていません。</p>
+    <p class="note">計算は分単位の整数で行い、入口では「○時間○分」、帳票では時間数（小数）で表示しています。未確定の数値は判定に使っていません。</p>
+    <p class="note">割増区分A125%・B150%・C135%・D160%、深夜22時〜翌5時、60時間の境目、週38時間45分超の割増0.25は、時間外勤務命令簿の様式（2026-12-12に本人が提供した帳票）が根拠です。累計は承認済みの記録だけを数え、休日勤務を含めません（週休日の分は含めます。同帳票の留意事項「累計時間には休日勤務を含めない」によります）。給与CSVも同じ母集団・同じ計算です。</p>
     <table><thead><tr><th>設定</th><th>値</th><th>根拠の出典</th><th>適用日</th></tr></thead>
     <tbody>${rows}</tbody></table>
+    ${perRecord ? `<h3>記録ごとの区分の内訳（表示中の月）</h3><ul>${perRecord}</ul>` : ""}
     ${leaveBasis ? `<h3>振替・代休の期限の根拠</h3><ul>${leaveBasis}</ul>` : ""}`;
 }
 
@@ -146,26 +324,45 @@ function renderSettings() {
     <fieldset class="reason-box"><legend>${esc(SETTING_LABELS[key] || key)}</legend>
       <label>値（未確定なら空欄）<input name="${key}_value" value="${v.value === null ? "" : esc(v.value)}"></label>
       <label>根拠の出典<input name="${key}_source" value="${esc(v.source)}"></label>
-      <label>適用日<input name="${key}_effective" type="date" value="${esc(v.effective || "")}"></label>
+      <label>適用日（年-月-日）<input name="${key}_effective" inputmode="numeric" placeholder="例: 2026-12-12" value="${esc(v.effective || "")}"></label>
     </fieldset>`).join("");
 }
 
 async function loadStaff() {
   const data = await api("/api/staff");
-  $("#staff-list").innerHTML = data.staff.map((s) => `
-    <div class="row"><span>${esc(s.id)} ${esc(s.name)}さん（${esc(s.role)}）</span>
+  $("#staff-list").innerHTML = data.staff.map((s) => {
+    const e = s.expense || {};
+    return `<fieldset class="reason-box"><legend>${esc(s.id)} ${esc(s.name)}さん（${esc(s.role)}）</legend>
+      <div class="row">
       <label>所属<input id="dept-${esc(s.id)}" value="${esc(s.dept)}"></label>
-      <button type="button" class="btn btn-sub btn-small" data-dept="${esc(s.id)}">所属を修正する</button>
-    </div>`).join("");
+      <label>職<input id="title-${esc(s.id)}" value="${esc(s.title || "")}"></label>
+      <label>会計<input id="exp-account-${esc(s.id)}" value="${esc(e.account || "")}"></label>
+      <label>款<input id="exp-kan-${esc(s.id)}" value="${esc(e.kan || "")}"></label>
+      <label>項<input id="exp-kou-${esc(s.id)}" value="${esc(e.kou || "")}"></label>
+      <label>目<input id="exp-moku-${esc(s.id)}" value="${esc(e.moku || "")}"></label>
+      <label>事業<input id="exp-business-${esc(s.id)}" value="${esc(e.business || "")}"></label>
+      <label>予算所属<input id="exp-budget-${esc(s.id)}" value="${esc(e.budget_dept || "")}"></label>
+      <button type="button" class="btn btn-sub btn-small" data-profile="${esc(s.id)}">修正する</button>
+      </div></fieldset>`;
+  }).join("");
 }
 
+let historyCache = [];
 async function loadHistory() {
   const data = await api("/api/history");
-  $("#history-list").innerHTML = data.history.length
-    ? "<ul>" + data.history.slice().reverse().map((h) =>
-        `<li>${esc(h.at)} ${esc(h.actor_id)}：${esc(h.content)}</li>`).join("") + "</ul>"
-    : '<p class="empty">変更の履歴はまだありません。</p>';
+  historyCache = data.history;
+  renderHistory();
 }
+function renderHistory() {
+  const q = ($("#history-filter").value || "").trim();
+  const items = historyCache.slice().reverse()
+    .filter((h) => !q || `${h.actor_name} ${h.content}`.includes(q));
+  $("#history-list").innerHTML = items.length
+    ? "<ul>" + items.map((h) =>
+        `<li>${esc(jpDateTime(h.at))} ${esc(h.actor_name)}さん：${esc(h.content)}</li>`).join("") + "</ul>"
+    : '<p class="empty">当てはまる変更の履歴はありません。</p>';
+}
+$("#history-filter").addEventListener("input", renderHistory);
 
 function syncKindFields() {
   const kind = document.querySelector('#record-form [name="kind"]').value;
@@ -193,7 +390,7 @@ $("#logout-btn").addEventListener("click", async () => {
 });
 $("#reload-btn").addEventListener("click", () => refresh().catch((e) => showError(e.message)));
 $("#month-filter").addEventListener("change", () => loadRecords().catch((e) => showError(e.message)));
-$("#print-btn").addEventListener("click", () => window.print());
+$("#print-btn").addEventListener("click", () => printOnly("list-section"));
 
 $("#record-form").addEventListener("submit", async (e) => {
   e.preventDefault(); showError(""); showMessage("");
@@ -208,6 +405,15 @@ $("#record-form").addEventListener("submit", async (e) => {
     planned_date: f.get("planned_date") || null,
     taken_date: f.get("taken_date") || null,
     taken_minutes: Number(f.get("taken_minutes") || 0),
+    day_type: f.get("day_type"), commander: f.get("commander"),
+    order_start: f.get("order_start") || null, order_end: f.get("order_end") || null,
+    change_start: f.get("change_start") || null, change_end: f.get("change_end") || null,
+    breaks: (f.get("break_start") && f.get("break_end"))
+      ? [{ start: f.get("break_start"), end: f.get("break_end"), note: f.get("break_note") || "" }] : [],
+    worker_confirmed: f.get("worker_confirmed") === "on",
+    sub_date: f.get("sub_date") || null, sub_start: f.get("sub_start") || null,
+    sub_end: f.get("sub_end") || null,
+    taken_start: f.get("taken_start") || null, taken_end: f.get("taken_end") || null,
   };
   try {
     await api(body.id ? "/api/records/update" : "/api/records", body);
@@ -225,6 +431,16 @@ $("#record-cancel-edit").addEventListener("click", () => {
 });
 
 $("#record-list").addEventListener("click", async (e) => {
+  const stampBtn = e.target.closest("button[data-stamp]");
+  if (stampBtn) {
+    showError(""); showMessage("");
+    try {
+      await api("/api/records/stage", { id: stampBtn.dataset.id, stage: stampBtn.dataset.stamp });
+      showMessage(`「${stampBtn.dataset.stamp}」に印を付けました。`);
+      await refresh();
+    } catch (err) { showError(err.message); }
+    return;
+  }
   const btn = e.target.closest("button[data-act]");
   if (!btn) return;
   const r = records.find((x) => x.id === btn.dataset.id);
@@ -238,7 +454,21 @@ $("#record-list").addEventListener("click", async (e) => {
       form.elements.mins.value = r.minutes % 60;
       form.elements.reason.value = r.reason || "";
       if (r.leave_kind) form.elements.leave_kind.value = r.leave_kind;
+      form.elements.planned_date.value = r.planned_date || "";
+      form.elements.taken_date.value = r.taken_date || "";
       form.elements.taken_minutes.value = r.taken_minutes || 0;
+      form.elements.break_minutes.value = r.break_minutes ?? "";
+      form.elements.holiday_work.checked = !!r.holiday_work;
+      form.elements.worker_confirmed.checked = !!(r.stamps && r.stamps["従事者確認"]);
+      form.elements.day_type.value = r.day_type || "勤務日";
+      form.elements.commander.value = r.commander || "";
+      for (const k of ["order_start", "order_end", "change_start", "change_end",
+                       "sub_date", "sub_start", "sub_end", "taken_start", "taken_end"])
+        form.elements[k].value = r[k] || "";
+      const br = (r.breaks || [])[0] || {};
+      form.elements.break_start.value = br.start || "";
+      form.elements.break_end.value = br.end || "";
+      form.elements.break_note.value = br.note || "";
       $("#record-submit").textContent = "直して保存する";
       $("#record-cancel-edit").hidden = false; syncKindFields();
       $("#input-section").scrollIntoView();
@@ -248,9 +478,19 @@ $("#record-list").addEventListener("click", async (e) => {
       await refresh();
     } else if (btn.dataset.act === "cancel" || btn.dataset.act === "return") {
       const label = btn.dataset.act === "cancel" ? "取り消し" : "差し戻し";
-      $("#reason-area").innerHTML = `<div class="reason-box">
-        <label>${label}の理由<input id="reason-input"></label>
-        <button type="button" class="btn btn-main" id="reason-submit">${label}する</button></div>`;
+      let area = $("#reason-area");
+      if (!area) {
+        area = document.createElement("div"); area.id = "reason-area";
+        $("#record-list").after(area);
+      }
+      area.innerHTML = `<div class="reason-box">
+        <p>${esc(r.staff_name)}さん ${jpDate(r.date)} の${esc(r.kind)}の記録を${label}します。理由は履歴に残ります。</p>
+        <label>${label}の理由（必須）<input id="reason-input"></label>
+        <div class="row"><button type="button" class="btn btn-main" id="reason-submit">${label}する</button>
+        <button type="button" class="btn btn-sub" id="reason-cancel">やめる</button></div></div>`;
+      area.scrollIntoView({ block: "nearest" });
+      $("#reason-input").focus();
+      $("#reason-cancel").addEventListener("click", () => { area.innerHTML = ""; });
       $("#reason-submit").addEventListener("click", async () => {
         try {
           const res = await api(
@@ -274,20 +514,33 @@ $("#import-btn").addEventListener("click", async () => {
   try {
     const res = await api("/api/staff/import", { csv: $("#staff-csv").value });
     $("#import-result").innerHTML =
-      `<p>取り込めた件数: ${res.imported}件</p>` +
-      (res.failed.length ? "<ul>" + res.failed.map((f) => `<li>${esc(f)}</li>`).join("") + "</ul>" : "");
+      `<p class="message">一括登録の結果: 成功 ${res.imported}件／失敗 ${res.failed.length}件</p>` +
+      (res.failed.length
+        ? "<p>失敗した行は登録されていません。直して、失敗した行だけをもう一度登録してください。</p><ul>" +
+          res.failed.map((f) => `<li>${esc(f)}</li>`).join("") + "</ul>" : "") +
+      "<p class=\"note\">合言葉が書かれたCSVは、登録後に削除してください。</p>";
     await refresh();
   } catch (err) { showError(err.message); }
 });
 $("#staff-list").addEventListener("click", async (e) => {
-  const btn = e.target.closest("button[data-dept]");
+  const btn = e.target.closest("button[data-profile]");
   if (!btn) return;
+  const id = btn.dataset.profile;
+  const val = (prefix) => document.getElementById(`${prefix}-${id}`).value;
   try {
-    await api("/api/staff/dept", { id: btn.dataset.dept,
-      dept: document.getElementById(`dept-${btn.dataset.dept}`).value });
-    showMessage("所属を修正しました。");
+    await api("/api/staff/profile", { id, dept: val("dept"), title: val("title"),
+      account: val("exp-account"), kan: val("exp-kan"), kou: val("exp-kou"),
+      moku: val("exp-moku"), business: val("exp-business"),
+      budget_dept: val("exp-budget") });
+    showMessage("所属・職・支出費目を修正しました。");
     await refresh();
   } catch (err) { showError(err.message); }
+});
+let settingsConfirmed = false;
+$("#settings-form").addEventListener("input", () => {
+  settingsConfirmed = false;
+  $("#settings-submit").textContent = "影響を確かめてから変更する";
+  $("#settings-preview").innerHTML = "";
 });
 $("#settings-form").addEventListener("submit", async (e) => {
   e.preventDefault(); showError("");
@@ -303,10 +556,64 @@ $("#settings-form").addEventListener("submit", async (e) => {
     };
   }
   try {
+    if (!settingsConfirmed) {
+      const prev = await api("/api/settings/preview", { settings });
+      if (!prev.changed_keys.length) {
+        $("#settings-preview").innerHTML =
+          '<p class="note">値の変更はありません。出典や適用日だけを変える場合は、もう一度押してください。</p>';
+      } else {
+        $("#settings-preview").innerHTML = `<div class="reason-box">
+          <p>次の設定の値を変えます: ${prev.changed_keys.map((k) => esc(SETTING_LABELS[k] || k)).join("、")}</p>
+          <p>影響: 振替・代休の期限が計算し直される記録 ${prev.deadline_affected}件。
+          過去の集計と期限は新しい値で計算し直され、変更は履歴に残ります（対象の記録は全部で${prev.active_records}件）。</p>
+          <p>よければ、もう一度「設定を変更する」を押してください。</p></div>`;
+      }
+      settingsConfirmed = true;
+      $("#settings-submit").textContent = "設定を変更する";
+      return;
+    }
     await api("/api/settings", { settings });
+    settingsConfirmed = false;
     showMessage("設定を変更しました。過去の集計と期限を計算し直し、履歴に残しました。");
     await refresh();
   } catch (err) { showError(err.message); }
 });
+
+$("#book-reload").addEventListener("click", () => loadBooks().catch((e) => showError(e.message)));
+$("#book-staff").addEventListener("change", () => loadBooks().catch((e) => showError(e.message)));
+$("#book-month").addEventListener("change", () => loadBooks().catch((e) => showError(e.message)));
+function printOnly(sectionId) {
+  document.body.classList.add("print-" + sectionId);
+  window.print();
+  document.body.classList.remove("print-" + sectionId);
+}
+$("#orderbook-print").addEventListener("click", () => printOnly("orderbook-section"));
+$("#leavebook-print").addEventListener("click", () => printOnly("leavebook-section"));
+
+function syncMinutesFromTimes() {
+  const form = $("#record-form");
+  const start = form.elements.change_start.value || form.elements.order_start.value;
+  const end = form.elements.change_end.value || form.elements.order_end.value;
+  if (!start || !end) return;
+  const toMin = (s) => { const [h, m] = s.split(":").map(Number); return h * 60 + m; };
+  let total = toMin(end) - toMin(start);
+  if (total < 0) total += 24 * 60;
+  const bs = form.elements.break_start.value, be = form.elements.break_end.value;
+  if (bs && be) {
+    let b = toMin(be) - toMin(bs);
+    if (b < 0) b += 24 * 60;
+    total -= b;
+  }
+  if (total > 0) {
+    form.elements.hours.value = Math.floor(total / 60);
+    form.elements.mins.value = total % 60;
+    $("#minutes-note").textContent =
+      `時刻から計算した時間は ${fmt(total)} です（休憩を除く）。時間の欄にも同じ値を入れました。`;
+  }
+}
+for (const name of ["order_start", "order_end", "change_start", "change_end",
+                    "break_start", "break_end"])
+  document.querySelector(`#record-form [name="${name}"]`)
+    .addEventListener("change", syncMinutesFromTimes);
 
 refresh().catch(() => { /* 未ログインならログイン画面のまま */ });

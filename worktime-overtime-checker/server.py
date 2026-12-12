@@ -12,6 +12,7 @@ import hmac
 import io
 import json
 import os
+import re
 import secrets
 import threading
 from datetime import date, datetime, timedelta, timezone
@@ -27,6 +28,23 @@ SESSIONS = {}
 
 ROLES = ("一般の職員", "幹部職員", "給与担当")
 KINDS = ("勤務日", "時間外", "振替・代休")
+DAY_TYPES = ("勤務日", "週休日", "休日")
+# 割増区分の率と境目は時間外勤務命令簿の様式が根拠（2026-12-12に本人が提供した帳票）。
+# A125%=勤務日・通常、B150%=勤務日・深夜、C135%=週休日・休日・通常、D160%=週休日・休日・深夜。
+# 月の累計（休日勤務を含めない）が60時間を超えた分は、通常150%・深夜175%になる（60時間超用様式）。
+CATEGORY_RATES = {"A": 125, "B": 150, "C": 135, "D": 160,
+                  "B_125": 150, "B_135": 150, "E_150": 175, "E_160": 175}
+CATEGORY_LABELS = {"A": "A125%", "B": "B150%", "C": "C135%", "D": "D160%",
+                   "B_125": "B（125→150%）", "B_135": "B（135→150%）",
+                   "E_150": "E（150→175%）", "E_160": "E（160→175%）",
+                   "時刻なし": "時刻なし（区分未定）"}
+NIGHT_START = 22 * 60          # 深夜は22時から翌5時（時間外勤務命令簿の様式）
+NIGHT_END = 24 * 60 + 5 * 60
+SIXTY_HOUR_MINUTES = 60 * 60   # 60時間以下用／60時間超用の境目（同上）
+WEEKLY_EXCESS_RATE = 25        # 週38時間45分超の割増0.25（同上）
+LEDGER_SOURCE = "時間外勤務命令簿の様式（2026-12-12に本人が提供した帳票）"
+STAMP_STAGES = ("起票", "従事者確認", "係長", "課長補佐", "主務課長", "確認", "審査",
+                "振替確認（本人）", "未消化分振替確認")
 
 
 def now_jst():
@@ -49,20 +67,31 @@ def check_password(staff, password):
     return hmac.compare_digest(digest, staff["password_hash"])
 
 
-def make_staff(sid, name, dept, role, password, dept_from="2000-01-01"):
+def make_staff(sid, name, dept, role, password, dept_from="2000-01-01",
+               title="", expense=None):
     salt, digest = hash_password(password)
     return {"id": sid, "name": name, "dept": dept, "role": role,
+            "title": title,  # 職（役職）。振替等命令確認簿の「職」欄
+            # 支出費目（会計・款・項・目・事業・予算所属）。時間外勤務命令簿の欄
+            "expense": expense or {"account": "", "kan": "", "kou": "", "moku": "",
+                                   "business": "", "budget_dept": ""},
             "active": True, "salt": salt, "password_hash": digest,
             "dept_history": [{"dept": dept, "from": dept_from}]}
 
 
 def seed():
     """初期データは架空のサンプルだけ。"""
+    sample_expense = {"account": "一般会計（架空）", "kan": "2", "kou": "1", "moku": "1",
+                      "business": "○○事業（架空）", "budget_dept": "○○課"}
     staff = [
-        make_staff("S001", "架空 太郎", "○○課○○係", "一般の職員", "sample001"),
-        make_staff("S002", "架空 花子", "○○課○○係", "一般の職員", "sample002"),
-        make_staff("K001", "架空 課長", "○○課○○係", "幹部職員", "samplek01"),
-        make_staff("P001", "架空 給与", "△△課給与係", "給与担当", "samplep01"),
+        make_staff("S001", "架空 太郎", "○○課○○係", "一般の職員", "sample001",
+                   title="主事", expense=dict(sample_expense)),
+        make_staff("S002", "架空 花子", "○○課○○係", "一般の職員", "sample002",
+                   title="主事", expense=dict(sample_expense)),
+        make_staff("K001", "架空 課長", "○○課○○係", "幹部職員", "samplek01",
+                   title="課長", expense=dict(sample_expense)),
+        make_staff("P001", "架空 給与", "△△課給与係", "給与担当", "samplep01",
+                   title="主事"),
     ]
     return {
         "staff": staff,
@@ -187,6 +216,277 @@ def recalc_deadlines(data, actor_id):
     return changed
 
 
+def parse_time(value):
+    """'HH:MM' を0時からの分に直す。不正ならNone。"""
+    if not value or not isinstance(value, str):
+        return None
+    parts = value.split(":")
+    if len(parts) != 2:
+        return None
+    try:
+        h, m = int(parts[0]), int(parts[1])
+    except ValueError:
+        return None
+    if not (0 <= h <= 23 and 0 <= m <= 59):
+        return None
+    return h * 60 + m
+
+
+def interval_minutes(start, end):
+    """自・至の時刻の長さ（分）。至が自より前なら日をまたいだとみなす。"""
+    s, e = parse_time(start), parse_time(end)
+    if s is None or e is None:
+        return None
+    if e < s:
+        e += 24 * 60
+    return s, e
+
+
+def effective_interval(rec):
+    """勤務命令の変更があれば変更の時間、無ければ勤務命令の時間を使う。"""
+    for prefix in ("change", "order"):
+        iv = interval_minutes(rec.get(f"{prefix}_start"), rec.get(f"{prefix}_end"))
+        if iv:
+            return iv
+    iv = interval_minutes(rec.get("start"), rec.get("end"))  # 旧データ
+    return iv
+
+
+def break_intervals(rec):
+    """休憩・休息の時刻の一覧（開始分, 終了分, 内容）。計算から除く。"""
+    out = []
+    for b in rec.get("breaks") or []:
+        iv = interval_minutes(b.get("start"), b.get("end"))
+        if iv:
+            out.append((iv[0], iv[1], b.get("note", "")))
+    return out
+
+
+def work_segments(rec):
+    """勤務の時間を、深夜（22時〜翌5時）と通常、休憩を除いて分ける。
+
+    戻り値は [(開始分, 終了分, 深夜かどうか)] の一覧。時刻が無ければ空。
+    """
+    iv = effective_interval(rec)
+    if not iv:
+        return []
+    start, end = iv
+    points = {start, end}
+    for boundary in (NIGHT_START, 24 * 60, NIGHT_END, 5 * 60, 24 * 60 + NIGHT_START):
+        if start < boundary < end:
+            points.add(boundary)
+    breaks = break_intervals(rec)
+    for bs, be, _ in breaks:
+        # 休憩が勤務の開始より前にある場合は翌日分としてそろえる
+        while be <= start:
+            bs += 24 * 60; be += 24 * 60
+        for pt in (bs, be):
+            if start < pt < end:
+                points.add(pt)
+    ordered = sorted(points)
+    segments = []
+    for a, b in zip(ordered, ordered[1:]):
+        if b <= a:
+            continue
+        mid = (a + b) / 2
+        in_break = False
+        for bs, be, _ in breaks:
+            while be <= start:
+                bs += 24 * 60; be += 24 * 60
+            if bs <= mid < be:
+                in_break = True
+        if in_break:
+            continue
+        clock = mid % (24 * 60)
+        night = clock >= NIGHT_START or clock < 5 * 60
+        segments.append((a, b, night))
+    return segments
+
+
+def base_category(day_type, night):
+    if day_type == "勤務日":
+        return "B" if night else "A"
+    return "D" if night else "C"  # 週休日・休日
+
+
+def over_category(base):
+    """累計60時間を超えた分の区分（60時間超用様式）。"""
+    return {"A": "B_125", "C": "B_135", "B": "E_150", "D": "E_160"}[base]
+
+
+def classify_record(rec, cumulative_before=0):
+    """1件の時間を割増区分へ分ける。累計は休日勤務を含めない（帳票の留意事項）。
+
+    cumulative_before は、その月のこの記録より前の累計（分）。
+    戻り値: 区分ごとの分、合計、累計に入る分、この記録の後の累計。
+    """
+    day_type = rec.get("day_type") or ("週休日" if rec.get("holiday_work") else "勤務日")
+    counted = day_type != "休日"
+    categories = {}
+    segments = work_segments(rec)
+    if not segments:
+        minutes = rec.get("minutes", 0)
+        categories["時刻なし"] = minutes
+        counted_minutes = minutes if counted else 0
+        return {"categories": categories, "total_minutes": minutes,
+                "counted_minutes": counted_minutes,
+                "cumulative_after": cumulative_before + counted_minutes,
+                "day_type": day_type}
+    cumulative = cumulative_before
+    total = 0
+    for a, b, night in segments:
+        length = b - a
+        total += length
+        base = base_category(day_type, night)
+        if not counted:
+            categories[base] = categories.get(base, 0) + length
+            continue
+        # 累計60時間の境目で分ける
+        room = max(0, SIXTY_HOUR_MINUTES - cumulative)
+        under = min(length, room)
+        over = length - under
+        if under:
+            categories[base] = categories.get(base, 0) + under
+        if over:
+            oc = over_category(base)
+            categories[oc] = categories.get(oc, 0) + over
+        cumulative += length
+    return {"categories": categories, "total_minutes": total,
+            "counted_minutes": total if counted else 0,
+            "cumulative_after": cumulative, "day_type": day_type}
+
+
+def record_minutes(rec):
+    """時刻がある記録は、休憩を除いた実働の分を正とする。"""
+    segments = work_segments(rec)
+    if segments:
+        return sum(b - a for a, b, _ in segments)
+    return rec.get("minutes", 0)
+
+
+def weekly_excess_by_record(data, staff_id):
+    """週38時間45分超の割増0.25の対象分を、記録ごとに返す。
+
+    週の起算日が未確定なら計算しない（空の辞書）。
+    振替分（振替・代休の指定がある時間外）は除く（帳票の欄の注記）。
+    週の勤務合計が枠を超えた分を、時間外の記録へ時刻の順に割り当てる。
+    """
+    settings = data["settings"]
+    week_start = settings["week_start_weekday"]["value"]
+    if week_start is None:
+        return {}
+    frame = settings["weekly_frame_minutes"]["value"]
+    recs = [r for r in active_records(data, staff_id)
+            if r["kind"] in ("勤務日", "時間外")]
+    recs.sort(key=lambda r: (r["date"], effective_interval(r)[0]
+                             if effective_interval(r) else 0, r["id"]))
+    result = {}
+    weeks = {}
+    for r in recs:
+        d = date.fromisoformat(r["date"])
+        period = week_period(d, week_start)
+        weeks.setdefault(period[0].isoformat(), []).append(r)
+    for week_recs in weeks.values():
+        running = 0
+        for r in week_recs:
+            minutes = record_minutes(r)
+            if r["kind"] == "時間外" and r.get("sub_date"):
+                continue  # 振替分を除く
+            if r["kind"] == "時間外":
+                excess = max(0, running + minutes - frame)
+                excess = min(excess, minutes)
+                if excess:
+                    result[r["id"]] = excess
+            running += minutes
+    return result
+
+
+def can_view_staff(data, viewer, staff_id):
+    target = next((s for s in data["staff"] if s["id"] == staff_id), None)
+    if target is None:
+        return None
+    if viewer["id"] == staff_id or viewer["role"] == "給与担当":
+        return target
+    if viewer["role"] == "幹部職員" and target["dept"] == viewer["dept"]:
+        return target
+    return None
+
+
+def order_book(data, viewer, staff_id, month, approved_only=False):
+    """時間外勤務命令簿（職員1人・月1枚）の行と合計を作る。"""
+    target = can_view_staff(data, viewer, staff_id)
+    if target is None:
+        return None
+    rows_recs = [r for r in data["records"]
+                 if r["staff_id"] == staff_id and r["kind"] == "時間外"
+                 and r["status"] != "取り消し" and r["date"].startswith(month)
+                 and can_view(data, viewer, r)
+                 and (not approved_only or r["status"] == "承認済み")]
+    rows_recs.sort(key=lambda r: (r["date"],
+                                  effective_interval(r)[0] if effective_interval(r) else 0,
+                                  r["id"]))
+    weekly = weekly_excess_by_record(data, staff_id)
+    week_known = data["settings"]["week_start_weekday"]["value"] is not None
+    # 累計の母集団は承認済みの記録に統一する（給与CSVと同じ計算。指摘6）。
+    # 承認前の行は、承認済み累計を起点に区分を仮に示し、累計は進めない。
+    cumulative = 0
+    rows, totals = [], {}
+    for r in rows_recs:
+        cls = classify_record(r, cumulative)
+        if r["status"] == "承認済み":
+            cumulative = cls["cumulative_after"]
+        for k, v in cls["categories"].items():
+            totals[k] = totals.get(k, 0) + v
+        row = public_record(data, r, today_jst())
+        row.update({"day_type": cls["day_type"], "categories": cls["categories"],
+                    "total_minutes": cls["total_minutes"],
+                    "cumulative_minutes": cumulative,
+                    "cumulative_basis": "承認済みの記録だけの累計（休日勤務を含めない。週休日は含める）",
+                    "weekly_excess_minutes": weekly.get(r["id"], 0) if week_known else None,
+                    "weekday": "月火水木金土日"[date.fromisoformat(r["date"]).weekday()]})
+        rows.append(row)
+    return {
+        "staff": public_staff(target), "month": month, "rows": rows,
+        "totals": totals, "cumulative_minutes": cumulative,
+        "weekly_excess_total": (sum(r["weekly_excess_minutes"] or 0 for r in rows)
+                                if week_known else None),
+        "form": "60時間超用" if cumulative > SIXTY_HOUR_MINUTES else "60時間以下用",
+        "near_sixty": cumulative > SIXTY_HOUR_MINUTES - 5 * 60,
+        "category_labels": CATEGORY_LABELS, "category_rates": CATEGORY_RATES,
+        "ledger_source": LEDGER_SOURCE,
+    }
+
+
+def leave_book(data, viewer, staff_id, month):
+    """振替等命令確認簿の行と、未消化分の繰り越しを作る。"""
+    target = can_view_staff(data, viewer, staff_id)
+    if target is None:
+        return None
+    recs = [r for r in data["records"]
+            if r["staff_id"] == staff_id and r["kind"] == "振替・代休"
+            and r["status"] != "取り消し" and can_view(data, viewer, r)]
+    recs.sort(key=lambda r: (r["date"], r["id"]))
+    month_start = month + "-01"
+    carryover = sum(r["minutes"] - r.get("taken_minutes", 0)
+                    for r in recs if r["date"] < month_start)
+    work_cum = taken_cum = 0
+    rows = []
+    for r in recs:
+        work_cum += r["minutes"]
+        taken_cum += r.get("taken_minutes", 0)
+        if not r["date"].startswith(month):
+            continue
+        row = public_record(data, r, today_jst())
+        row.update({"work_cumulative": work_cum, "taken_cumulative": taken_cum,
+                    "balance_minutes": r["minutes"] - r.get("taken_minutes", 0)})
+        rows.append(row)
+    return {"staff": public_staff(target), "month": month, "rows": rows,
+            "carryover_minutes": carryover,
+            "undigested_minutes": sum(r["minutes"] - r.get("taken_minutes", 0)
+                                      for r in recs),
+            "ledger_source": LEDGER_SOURCE}
+
+
 # ---- 見られる範囲の判定はここ1か所 ----
 
 def dept_since(staff):
@@ -220,11 +520,38 @@ def can_edit(data, viewer, rec):
 
 
 def public_staff(s):
-    return {k: s[k] for k in ("id", "name", "dept", "role", "active")}
+    out = {k: s.get(k, "") for k in ("id", "name", "dept", "role", "title", "active")}
+    out["expense"] = s.get("expense") or {"account": "", "kan": "", "kou": "",
+                                          "moku": "", "business": "", "budget_dept": ""}
+    return out
+
+
+def stamp_progress(rec):
+    """決裁・確認の印の進み具合。承認の条件にはしないが、そろっていないことが分かる形にする。"""
+    if rec["kind"] == "振替・代休":
+        stages = ["起票", "振替確認（本人）", "未消化分振替確認",
+                  "係長", "課長補佐", "主務課長", "確認", "審査"]
+    else:
+        stages = ["起票", "従事者確認", "係長", "課長補佐", "主務課長", "確認", "審査"]
+    stamps = rec.get("stamps") or {}
+    done = [s for s in stages if s in stamps]
+    return {"stages": stages, "done": done,
+            "missing": [s for s in stages if s not in stamps]}
 
 
 def public_record(data, rec, today):
     r = dict(rec)
+    r.setdefault("stamps", {})
+    names = {s["id"]: s["name"] for s in data["staff"]}
+    r["stamps"] = {stage: {**stamp, "by_name": names.get(stamp.get("by"), stamp.get("by", ""))}
+                   for stage, stamp in r["stamps"].items()}
+    r["approved_by_name"] = names.get(rec.get("approved_by"), rec.get("approved_by") or "")
+    r["stamp_progress"] = stamp_progress(rec)
+    if r["kind"] in ("時間外", "勤務日"):
+        cls = classify_record(r, 0)
+        r["day_type"] = cls["day_type"]
+        r["categories"] = cls["categories"]
+        r["total_minutes"] = cls["total_minutes"]
     if r["kind"] == "振替・代休":
         r["remaining_minutes"] = r["minutes"] - r.get("taken_minutes", 0)
         r["leave_status"] = leave_status(r, today)
@@ -232,7 +559,11 @@ def public_record(data, rec, today):
 
 
 def summary(data, viewer, today):
-    """入口の画面の数字と、判断が要る状態の帯。"""
+    """入口の画面の数字と、判断が要る状態の帯。
+
+    見られる範囲の記録だけを数える（指摘1）。給与担当は承認済みだけ。
+    今月の時間外は、今日までの承認済み／承認待ち／未来の予定に分ける（指摘5）。
+    """
     settings = data["settings"]
     frame = settings["weekly_frame_minutes"]["value"]
     cap = settings["overtime_cap_minutes"]["value"]
@@ -247,14 +578,30 @@ def summary(data, viewer, today):
         targets = [s for s in data["staff"] if s["active"] and s["dept"] == viewer["dept"]]
     else:
         targets = [s for s in data["staff"] if s["active"]]
+    # 自分の分は末尾に置く（指摘16）
+    targets = sorted(targets, key=lambda s: (s["id"] == viewer["id"], s["id"]))
 
     people, band = [], []
     for s in targets:
-        work = active_records(data, s["id"], "勤務日")
-        over = active_records(data, s["id"], "時間外")
-        leave = [r for r in active_records(data, s["id"], "振替・代休")]
-        week_total = sum_minutes(work, period[0], period[1]) if period else None
-        month_over = sum_minutes(over, month_start, month_end)
+        def visible(kind):
+            return [r for r in active_records(data, s["id"], kind)
+                    if can_view(data, viewer, r)]
+        work, over, leave = visible("勤務日"), visible("時間外"), visible("振替・代休")
+        week_end = min(period[1], today) if period else None
+        week_total = sum_minutes(work, period[0], week_end) if period else None
+        week_future = (sum_minutes(work, today + timedelta(days=1), period[1])
+                       if period and period[1] > today else 0)
+        def counted(recs, lo, hi, statuses):
+            return sum(classify_record(r, 0)["counted_minutes"] for r in recs
+                       if lo.isoformat() <= r["date"] <= hi.isoformat()
+                       and r["status"] in statuses)
+        approved = counted(over, month_start, today, ("承認済み",))
+        pending_m = counted(over, month_start, today, ("入力済み",))
+        future = counted(over, today + timedelta(days=1), month_end,
+                         ("入力済み", "承認済み"))
+        # 上限の判定は、今日までの分（承認済み＋承認待ち）で行う。
+        # 給与担当は承認済みだけが見えるため、自動的に承認済みだけになる。
+        month_over = approved + pending_m
         level = alert_level(month_over, cap, warning)
         near, expired = [], []
         for r in leave:
@@ -267,30 +614,47 @@ def summary(data, viewer, today):
         pending = [r for r in data["records"]
                    if r["staff_id"] == s["id"] and r["status"] == "入力済み"
                    and can_view(data, viewer, r)]
+        returned = [r for r in data["records"]
+                    if r["staff_id"] == s["id"] and r.get("returned_at")
+                    and r["status"] == "入力済み" and can_view(data, viewer, r)]
         people.append({
-            "staff": public_staff(s),
+            "staff": public_staff(s), "is_self": s["id"] == viewer["id"],
             "week_period": [period[0].isoformat(), period[1].isoformat()] if period else None,
             "week_total_minutes": week_total,
+            "week_future_minutes": week_future,
             "week_diff_minutes": (frame - week_total) if week_total is not None else None,
             "month_period": [month_start.isoformat(), month_end.isoformat()],
             "month_overtime_minutes": month_over,
+            "month_overtime_approved_minutes": approved,
+            "month_overtime_pending_minutes": pending_m,
+            "month_overtime_future_minutes": future,
             "overtime_cap_minutes": cap,
             "overtime_remaining_minutes": (cap - month_over) if cap is not None else None,
             "alert_level": level,
             "leave_near_ids": near, "leave_expired_ids": expired,
             "pending_count": len(pending),
+            "returned_count": len(returned),
         })
+        who = "あなた" if s["id"] == viewer["id"] else f"{s['name']}さん"
         if level in ("警告", "超過", "上限ちょうど"):
-            band.append(f"{s['name']}さんの今月の時間外は{fmt_minutes(month_over)}で、状態は「{level}」です")
+            band.append(f"{who}の今月の時間外（今日まで、承認待ちを含む）は"
+                        f"{fmt_minutes(month_over)}で、状態は「{level}」です")
         if expired:
-            band.append(f"{s['name']}さんに期限切れの振替・代休が{len(expired)}件あります")
+            band.append(f"{who}に期限切れの振替・代休が{len(expired)}件あります")
         if near:
-            band.append(f"{s['name']}さんに期限が近い振替・代休が{len(near)}件あります")
+            band.append(f"{who}に期限が近い振替・代休が{len(near)}件あります")
     if viewer["role"] == "幹部職員":
         total_pending = sum(p["pending_count"] for p in people
                             if p["staff"]["id"] != viewer["id"])
         if total_pending:
             band.insert(0, f"承認待ちの記録が{total_pending}件あります")
+    if viewer["role"] == "一般の職員":
+        mine = people[0] if people else {}
+        if mine.get("returned_count"):
+            band.insert(0, f"差し戻された記録が{mine['returned_count']}件あります。"
+                           "一覧で理由を確かめて直してください")
+        elif mine.get("pending_count"):
+            band.insert(0, f"あなたの記録{mine['pending_count']}件が幹部職員の承認待ちです")
     undecided = [k for k, v in settings.items() if v["value"] is None]
     return {"today": today.isoformat(), "people": people, "band": band,
             "undecided_settings": undecided,
@@ -349,6 +713,22 @@ class Handler(SimpleHTTPRequestHandler):
                 for r in recs:
                     r["staff_name"] = names.get(r["staff_id"], r["staff_id"])
                 return self.send_json({"ok": True, "records": recs})
+        if parsed.path in ("/api/orderbook", "/api/leavebook"):
+            with LOCK:
+                data = load(); v = self.viewer(data)
+                if not v:
+                    return self.error("ログインが必要です", 401)
+                q = parse_qs(parsed.query)
+                staff_id = (q.get("staff_id") or [v["id"]])[0]
+                month = (q.get("month") or [today_jst().strftime("%Y-%m")])[0]
+                if not re.fullmatch(r"\d{4}-\d{2}", month):
+                    return self.error("対象の月を YYYY-MM の形で指定してください")
+                book = (order_book(data, v, staff_id, month)
+                        if parsed.path == "/api/orderbook"
+                        else leave_book(data, v, staff_id, month))
+                if book is None:
+                    return self.error("その職員の帳票は見られません", 403)
+                return self.send_json({"ok": True, "book": book})
         if parsed.path == "/api/history":
             with LOCK:
                 data = load(); v = self.viewer(data)
@@ -358,7 +738,10 @@ class Handler(SimpleHTTPRequestHandler):
                 hist = [h for h in data["history"]
                         if h["target_id"] in visible or h["actor_id"] == v["id"]
                         or (h["target_id"] == "設定" and v["role"] == "給与担当")]
-                return self.send_json({"ok": True, "history": hist[-100:]})
+                names = {s["id"]: s["name"] for s in data["staff"]}
+                for h in hist:
+                    h["actor_name"] = names.get(h["actor_id"], h["actor_id"])
+                return self.send_json({"ok": True, "history": hist[-200:]})
         if parsed.path == "/api/staff":
             with LOCK:
                 data = load(); v = self.viewer(data)
@@ -378,18 +761,49 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.error("給与CSVの出力は給与担当だけが行えます", 403)
                 q = parse_qs(parsed.query)
                 month = (q.get("month") or [today_jst().strftime("%Y-%m")])[0]
+                # 給与CSVに出すのは時間外の記録だけ（勤務日・振替は出さない。指摘6）
                 rows = [r for r in data["records"]
-                        if r["status"] == "承認済み" and r["date"].startswith(month)]
+                        if r["status"] == "承認済み" and r["kind"] == "時間外"
+                        and r["date"].startswith(month)]
                 rows.sort(key=lambda r: (r["staff_id"], r["date"], r["id"]))
-                names = {s["id"]: s["name"] for s in data["staff"]}
+                staff_by_id = {s["id"]: s for s in data["staff"]}
                 out = io.StringIO()
                 w = csv.writer(out)
-                # 列の形は未受領のため仮の列。実物を受け取ったらここを直す
-                w.writerow(["職員ID", "名前", "日付", "種類", "時間（分）", "理由", "承認者"])
+                # 列の形は未受領のため仮の列。実物を受け取ったらここを直す。
+                # 区分別の時間は時間外勤務命令簿の様式の区分で集計する。
+                w.writerow(["職員ID", "名前", "職", "所属", "会計", "款", "項", "目",
+                            "事業", "予算所属", "日付", "種類", "区分（勤務日/週休日/休日）",
+                            "時間（分）", "A125%（分）", "B150%（分）", "C135%（分）",
+                            "D160%（分）", "B60時間超通常（分）", "E60時間超深夜（分）",
+                            "時刻なし（分）", "週38時間45分超0.25対象（分）",
+                            "従事事務の内容", "承認者"])
+                # 60時間超の割り当ては、職員ごとに承認済みの記録の累計で行う
+                books = {}
+                cat_by_id = {}
+                for sid in {r["staff_id"] for r in rows}:
+                    book = order_book(data, v, sid, month, approved_only=True)
+                    if book:
+                        books[sid] = book
+                        for row in book["rows"]:
+                            cat_by_id[row["id"]] = row
                 for r in rows:
-                    w.writerow([r["staff_id"], names.get(r["staff_id"], ""), r["date"],
-                                r["kind"], r["minutes"], r.get("reason", ""),
-                                r.get("approved_by", "")])
+                    s = staff_by_id.get(r["staff_id"], {})
+                    exp = s.get("expense") or {}
+                    row = cat_by_id.get(r["id"], {})
+                    cats = row.get("categories") or {}
+                    w.writerow([r["staff_id"], s.get("name", ""), s.get("title", ""),
+                                s.get("dept", ""), exp.get("account", ""), exp.get("kan", ""),
+                                exp.get("kou", ""), exp.get("moku", ""),
+                                exp.get("business", ""), exp.get("budget_dept", ""),
+                                r["date"], r["kind"], row.get("day_type", ""),
+                                r["minutes"], cats.get("A", 0), cats.get("B", 0),
+                                cats.get("C", 0), cats.get("D", 0),
+                                cats.get("B_125", 0) + cats.get("B_135", 0),
+                                cats.get("E_150", 0) + cats.get("E_160", 0),
+                                cats.get("時刻なし", 0),
+                                row.get("weekly_excess_minutes")
+                                if row.get("weekly_excess_minutes") is not None else "未確定",
+                                r.get("reason", ""), staff_by_id.get(r.get("approved_by"), {}).get("name", r.get("approved_by", ""))])
                     r["csv_exported"] = True
                 add_history(data, v["id"], "設定",
                             f"給与CSVを出力しました（対象 {month}、{len(rows)}件。列の形は未確定のため仮）")
@@ -452,9 +866,12 @@ class Handler(SimpleHTTPRequestHandler):
                 "/api/records/cancel": self.cancel_record,
                 "/api/records/approve": self.approve_record,
                 "/api/records/return": self.return_record,
+                "/api/records/stage": self.stamp_record,
                 "/api/staff/import": self.import_staff,
+                "/api/staff/profile": self.change_profile,
                 "/api/staff/dept": self.change_dept,
                 "/api/settings": self.change_settings,
+                "/api/settings/preview": self.preview_settings,
             }.get(parsed.path)
             if not handler:
                 return self.error("その操作はありません。画面を読み直してください", 404)
@@ -468,24 +885,109 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             d = date.fromisoformat(str(body.get("date", "")))
         except ValueError:
-            return None, "日付が正しくありません。実在する日付を入力してください"
+            return None, "日付が正しくありません。実在する日付を年-月-日で入力してください"
         minutes = body.get("minutes")
         if not isinstance(minutes, int) or minutes < 0:
             return None, "時間は0以上の分で入力してください"
+        if body.get("day_type") and body["day_type"] not in DAY_TYPES:
+            return None, "区分は「勤務日／週休日／休日」のどれかを選んでください"
+        for key in ("order_start", "order_end", "change_start", "change_end",
+                    "sub_start", "sub_end", "taken_start", "taken_end"):
+            if body.get(key) and parse_time(body[key]) is None:
+                return None, f"時刻の形が正しくありません。HH:MMで入力してください"
+        for pair in (("order_start", "order_end"), ("change_start", "change_end"),
+                     ("sub_start", "sub_end"), ("taken_start", "taken_end")):
+            if bool(body.get(pair[0])) != bool(body.get(pair[1])):
+                return None, "自と至の時刻は、両方を入力してください"
+            if body.get(pair[0]) and body[pair[0]] == body[pair[1]]:
+                return None, "自と至が同じ時刻です。時間の長さが0になります"
+        for b in body.get("breaks") or []:
+            if interval_minutes(b.get("start"), b.get("end")) is None:
+                return None, "休憩・休息の自と至の時刻を、両方ともHH:MMで入力してください"
+            if b.get("start") == b.get("end"):
+                return None, "休憩・休息の自と至が同じ時刻です"
+        # 時刻がある場合は、休憩を除いた実働の分が正。分入力と食い違えば止める（指摘4）
+        probe = dict(existing or {}); probe.update(body)
+        probe.setdefault("breaks", body.get("breaks") or [])
+        if effective_interval(probe):
+            computed = record_minutes(probe)
+            if computed <= 0:
+                return None, "休憩を除くと時間が0分以下になります。時刻と休憩を確かめてください"
+            if minutes and minutes != computed:
+                return None, (f"入力した時間（{fmt_minutes(minutes)}）と、時刻から計算した時間"
+                              f"（{fmt_minutes(computed)}、休憩を除く）が食い違っています。"
+                              "どちらか一方にそろえてください")
+            minutes = computed
+        if minutes <= 0:
+            return None, "時間が0分です。時刻か時間を入力してください"
+        body["minutes"] = minutes
+        # 未来日の勤務日・時間外は実績として入力できない（振替・代休の予定は可）
+        if kind in ("勤務日", "時間外") and d > today_jst():
+            return None, ("未来の日付の記録は入力できません。実績は勤務した日に入力してください"
+                          "（振替・代休の予定日は「取得の予定日」に入力できます）")
+        # 区分と曜日の食い違い（指摘4）
+        day_type = body.get("day_type")
+        if day_type == "勤務日" and d.weekday() >= 5:
+            return None, "土曜・日曜は区分「勤務日」にはできません。週休日か休日を選んでください"
+        if day_type == "週休日" and d.weekday() < 5:
+            return None, "平日は区分「週休日」にはできません。勤務日か休日（祝日など）を選んでください"
         if kind == "振替・代休":
             if body.get("leave_kind") not in ("振替", "代休"):
                 return None, "振替か代休かを選んでください"
             taken = body.get("taken_minutes", 0)
             if not isinstance(taken, int) or taken < 0 or taken > minutes:
                 return None, "取得した時間は、元の休日出勤の時間以下で入力してください"
-        if kind == "勤務日":
-            dup = [r for r in data["records"]
-                   if r["staff_id"] == v["id"] and r["kind"] == "勤務日"
-                   and r["date"] == d.isoformat() and r["status"] != "取り消し"
-                   and (existing is None or r["id"] != existing["id"])]
-            if dup and (existing is None or existing["staff_id"] == v["id"]):
-                return None, "同じ日の勤務日の記録が既にあります。その記録を直してください"
+            if taken > 0 and not body.get("taken_date"):
+                return None, "取得した時間を入力したら、取得した日も入力してください"
+            if body.get("taken_date"):
+                try:
+                    td = date.fromisoformat(str(body["taken_date"]))
+                except ValueError:
+                    return None, "取得した日が正しくありません"
+                if td > today_jst():
+                    return None, "取得した日が未来の日付です。予定は「取得の予定日」に入力してください"
+        # 同じ職員の同じ種類・同じ日の重なり（指摘4）
+        owner_id = existing["staff_id"] if existing else v["id"]
+        others = [r for r in data["records"]
+                  if r["staff_id"] == owner_id and r["kind"] == kind
+                  and r["date"] == d.isoformat() and r["status"] != "取り消し"
+                  and (existing is None or r["id"] != existing["id"])]
+        if kind == "勤務日" and others:
+            return None, "同じ日の勤務日の記録が既にあります。その記録を直してください"
+        if kind == "時間外" and others:
+            new_iv = effective_interval(probe)
+            for r in others:
+                old_iv = effective_interval(r)
+                if new_iv and old_iv:
+                    if new_iv[0] < old_iv[1] and old_iv[0] < new_iv[1]:
+                        return None, ("同じ日に時間が重なる時間外の記録が既にあります。"
+                                      "一覧で確かめて、その記録を直してください")
+                elif not new_iv and not old_iv:
+                    return None, ("同じ日の時間外の記録が既にあります。"
+                                  "時刻を入力するか、その記録を直してください")
         return d, None
+
+    def ledger_fields(self, body, existing=None):
+        """帳票の項目（命令・変更・休憩・振替指定・命令者など）を取り出す。"""
+        src = dict(existing or {}); src.update(body)
+        fields = {
+            "day_type": src.get("day_type") or ("週休日" if src.get("holiday_work") else "勤務日"),
+            "order_start": src.get("order_start") or None,
+            "order_end": src.get("order_end") or None,
+            "change_start": src.get("change_start") or None,
+            "change_end": src.get("change_end") or None,
+            "commander": str(src.get("commander", "") or ""),
+            "breaks": [{"start": b.get("start"), "end": b.get("end"),
+                        "note": str(b.get("note", "") or "")}
+                       for b in (src.get("breaks") or [])
+                       if b.get("start") and b.get("end")],
+            "sub_date": src.get("sub_date") or None,
+            "sub_start": src.get("sub_start") or None,
+            "sub_end": src.get("sub_end") or None,
+            "taken_start": src.get("taken_start") or None,
+            "taken_end": src.get("taken_end") or None,
+        }
+        return fields
 
     def create_record(self, data, v, body):
         d, err = self.validate_record(data, v, body)
@@ -499,6 +1001,15 @@ class Handler(SimpleHTTPRequestHandler):
             "status": "入力済み", "approved_by": None, "approved_at": None,
             "csv_exported": False,
         }
+        rec.update(self.ledger_fields(body))
+        rec["stamps"] = {}
+        if body.get("worker_confirmed"):
+            rec["stamps"]["従事者確認"] = {"by": v["id"],
+                                           "at": now_jst().isoformat(timespec="seconds")}
+            rec["stamps"]["起票"] = dict(rec["stamps"]["従事者確認"])
+        # 時刻がある記録は、休憩を除いた実働の分を正とする
+        if effective_interval(rec):
+            rec["minutes"] = record_minutes(rec)
         if body["kind"] == "勤務日":
             rec.update({"start": body.get("start") or None,
                         "end": body.get("end") or None,
@@ -538,7 +1049,10 @@ class Handler(SimpleHTTPRequestHandler):
         if err:
             return self.error(err)
         before = f"{rec['date']}、{fmt_minutes(rec['minutes'])}"
+        rec.update(self.ledger_fields(body, existing=rec))
         rec["date"] = d.isoformat(); rec["minutes"] = body.get("minutes", rec["minutes"])
+        if effective_interval(rec):
+            rec["minutes"] = record_minutes(rec)
         rec["reason"] = str(body.get("reason", rec.get("reason", "")))
         if rec["kind"] == "勤務日":
             rec["holiday_work"] = bool(body.get("holiday_work", rec.get("holiday_work")))
@@ -560,6 +1074,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.error("その記録は見つかりません。一覧を読み直してください", 404)
         if not can_edit(data, v, rec):
             return self.error("この記録を取り消す権限がありません。承認後は本人は取り消せません", 403)
+        if not str(body.get("reason", "")).strip():
+            return self.error("取り消しの理由を入力してください")
         rec["status"] = "取り消し"
         add_history(data, v["id"], rec["id"],
                     f"記録を取り消しました。理由: {body.get('reason') or '（理由の記入なし）'}")
@@ -575,8 +1091,14 @@ class Handler(SimpleHTTPRequestHandler):
         if rec["status"] != "入力済み":
             return self.error(f"この記録は「{rec['status']}」のため承認できません", 400)
         rec["status"] = "承認済み"
+        rec.pop("returned_at", None); rec.pop("return_reason", None)
         rec["approved_by"] = v["id"]
         rec["approved_at"] = now_jst().isoformat(timespec="seconds")
+        stamps = rec.setdefault("stamps", {})
+        stamps["確認"] = {"by": v["id"], "at": rec["approved_at"]}
+        stage = {"課長": "主務課長", "課長補佐": "課長補佐", "係長": "係長"}.get(v.get("title"))
+        if stage:
+            stamps[stage] = {"by": v["id"], "at": rec["approved_at"]}
         add_history(data, v["id"], rec["id"], "記録を承認しました")
         save(data)
         return self.send_json({"ok": True})
@@ -593,7 +1115,11 @@ class Handler(SimpleHTTPRequestHandler):
             return self.error("差し戻しの理由を入力してください")
         exported = rec.get("csv_exported")
         rec["status"] = "入力済み"
+        rec["returned_at"] = now_jst().isoformat(timespec="seconds")
+        rec["return_reason"] = str(body["reason"])
         rec["approved_by"] = None; rec["approved_at"] = None
+        rec.setdefault("stamps", {}).pop("確認", None)
+        rec["stamps"].pop("審査", None)
         note = "（給与CSVに出力済みの記録です。給与担当へ連絡してください）" if exported else ""
         add_history(data, v["id"], rec["id"],
                     f"承認を取り消して差し戻しました。理由: {body['reason']}{note}")
@@ -601,6 +1127,62 @@ class Handler(SimpleHTTPRequestHandler):
         return self.send_json({"ok": True, "csv_exported": bool(exported),
                                "message": ("給与CSVに出力済みの記録を差し戻しました。"
                                            "給与担当へ連絡してください" if exported else "差し戻しました")})
+
+    def stamp_record(self, data, v, body):
+        """決裁欄・確認欄へ印を付ける。権限は広げない（設計メモ参照）。"""
+        rec = self.find_record(data, body)
+        if not rec or not can_view(data, v, rec):
+            return self.error("その記録は見つかりません。一覧を読み直してください", 404)
+        stage = body.get("stage")
+        if stage not in STAMP_STAGES:
+            return self.error("印を付ける欄を選んでください")
+        mine = v["id"] == rec["staff_id"]
+        title_stage = {"課長": "主務課長", "課長補佐": "課長補佐", "係長": "係長"}
+        if stage in ("起票", "従事者確認", "振替確認（本人）"):
+            if not mine:
+                return self.error(f"「{stage}」は本人が行います", 403)
+        elif stage in ("係長", "課長補佐", "主務課長"):
+            if v["role"] != "幹部職員" or title_stage.get(v.get("title")) != stage:
+                return self.error(f"「{stage}」の決裁は、その職の幹部職員が行います"
+                                  "（職が登録されていない場合は給与担当へ相談してください）", 403)
+        elif stage == "確認":
+            return self.approve_record(data, v, body)
+        elif stage == "審査":
+            if v["role"] != "給与担当":
+                return self.error("「審査」は給与担当が行います", 403)
+            if rec["status"] != "承認済み":
+                return self.error("審査は、幹部職員の承認の後に行います", 400)
+        elif stage == "未消化分振替確認":
+            if not (mine or v["role"] == "幹部職員"):
+                return self.error("未消化分の振替確認は、本人か幹部職員が行います", 403)
+        rec.setdefault("stamps", {})[stage] = {
+            "by": v["id"], "at": now_jst().isoformat(timespec="seconds")}
+        add_history(data, v["id"], rec["id"], f"「{stage}」に印を付けました")
+        save(data)
+        return self.send_json({"ok": True, "stamps": rec["stamps"]})
+
+    def change_profile(self, data, v, body):
+        """職と支出費目の修正（給与担当）。"""
+        if v["role"] != "給与担当":
+            return self.error("職と支出費目の修正は給与担当だけが行えます", 403)
+        s = next((x for x in data["staff"] if x["id"] == body.get("id")), None)
+        if not s:
+            return self.error("職員が見つかりません。一覧を読み直してください", 404)
+        if "title" in body:
+            s["title"] = str(body.get("title", "") or "")
+        if "dept" in body and str(body["dept"]).strip() and body["dept"] != s["dept"]:
+            old = s["dept"]; s["dept"] = str(body["dept"]).strip()
+            s["dept_history"].append({"dept": s["dept"],
+                                      "from": today_jst().isoformat()})
+            add_history(data, v["id"], "設定",
+                        f"{s['name']}さんの所属を「{old}」から「{s['dept']}」へ修正しました")
+        exp = s.setdefault("expense", {})
+        for key in ("account", "kan", "kou", "moku", "business", "budget_dept"):
+            if key in body:
+                exp[key] = str(body.get(key, "") or "")
+        add_history(data, v["id"], "設定", f"{s['name']}さんの職と支出費目を修正しました")
+        save(data)
+        return self.send_json({"ok": True, "staff": public_staff(s)})
 
     # ---- 職員と設定 ----
     def import_staff(self, data, v, body):
@@ -627,9 +1209,16 @@ class Handler(SimpleHTTPRequestHandler):
                     or not (row.get("合言葉") or "").strip():
                 failed.append(f"{i}行目: 名前・所属・合言葉が空です")
                 continue
+            expense = {"account": (row.get("会計") or "").strip(),
+                       "kan": (row.get("款") or "").strip(),
+                       "kou": (row.get("項") or "").strip(),
+                       "moku": (row.get("目") or "").strip(),
+                       "business": (row.get("事業") or "").strip(),
+                       "budget_dept": (row.get("予算所属") or "").strip()}
             data["staff"].append(make_staff(
                 sid, row["名前"].strip(), row["所属"].strip(), row["立場"],
-                row["合言葉"].strip(), dept_from=today_jst().isoformat()))
+                row["合言葉"].strip(), dept_from=today_jst().isoformat(),
+                title=(row.get("職") or "").strip(), expense=expense))
             existing.add(sid); ok += 1
         add_history(data, v["id"], "設定",
                     f"職員をCSVで一括登録しました（成功 {ok}件、失敗 {len(failed)}件）")
@@ -650,6 +1239,29 @@ class Handler(SimpleHTTPRequestHandler):
                     f"{s['name']}さんの所属を「{old}」から「{dept}」へ修正しました")
         save(data)
         return self.send_json({"ok": True})
+
+    def preview_settings(self, data, v, body):
+        """設定を変える前に、影響する件数を示す（指摘24）。"""
+        if v["role"] != "給与担当":
+            return self.error("設定の変更は給与担当だけが行えます", 403)
+        proposed = body.get("settings") or {}
+        changed_keys, deadline_affected = [], 0
+        for key, item in proposed.items():
+            if key not in data["settings"]:
+                return self.error(f"知らない設定です: {key}")
+            old = data["settings"][key]
+            if item.get("value") != old["value"]:
+                changed_keys.append(key)
+        if "deadline_days" in changed_keys:
+            new_days = proposed["deadline_days"].get("value")
+            deadline_affected = sum(
+                1 for r in data["records"]
+                if r["kind"] == "振替・代休" and r["status"] != "取り消し"
+                and calc_deadline(r["date"], new_days) != r.get("deadline"))
+        active = sum(1 for r in data["records"] if r["status"] != "取り消し")
+        return self.send_json({"ok": True, "changed_keys": changed_keys,
+                               "deadline_affected": deadline_affected,
+                               "active_records": active})
 
     def change_settings(self, data, v, body):
         if v["role"] != "給与担当":
