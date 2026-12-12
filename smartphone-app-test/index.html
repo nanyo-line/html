@@ -276,7 +276,7 @@ function updateAiButton() {
 }
 apiKeyEl.addEventListener('input', updateAiButton);
 aiButton.addEventListener('click', async () => {
-  const key = apiKeyEl.value.trim();
+  const key = apiKeyEl.value.trim().replace(/^[「『"']+|[」』"']+$/g, '').replace(/\s+/g, '');
   if (!key || !lastDestination) return;
   aiButton.disabled = true;
   aiButton.textContent = '調べています…';
@@ -291,8 +291,16 @@ aiButton.addEventListener('click', async () => {
       headers:{ 'Content-Type':'application/json', 'x-goog-api-key':key },
       body:JSON.stringify({ contents:[{ parts:[{ text:prompt }] }], tools:[{ google_search:{} }] })
     });
-    if (!response.ok) throw new Error('gemini');
-    const data = await response.json();
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const detail = data.error?.message || '';
+      const reason = data.error?.details?.map((d) => d.reason).filter(Boolean).join(', ') || data.error?.status || '';
+      let advice = 'キーが正しいか、利用できる状態か確かめてください。';
+      if (response.status === 401 || response.status === 403) advice = 'キーが無効か、キーの制限でこのAPIが許可されていません。Google Cloudのキーの制限で「Generative Language API」が選ばれているか確かめてください。削除したキーは使えません。';
+      else if (response.status === 404) advice = '使うモデルが見つかりませんでした。アプリ側の直しが必要です。';
+      else if (response.status === 429) advice = '利用上限に達しています。少し待つか、利用枠を確かめてください。';
+      throw new Error('HTTP ' + response.status + (reason ? ' / ' + reason : '') + (detail ? ' / ' + detail : '') + '。' + advice);
+    }
     const candidate = data.candidates?.[0];
     const text = (candidate?.content?.parts || []).map((part) => part.text || '').join('').trim();
     if (!text) throw new Error('empty');
@@ -303,7 +311,7 @@ aiButton.addEventListener('click', async () => {
       + (sources ? '<p>出典</p><ol>' + sources + '</ol>' : '')
       + '<p>AIの説明です。大事なことは出典で確かめてください。</p>';
   } catch (e) {
-    aiResultEl.innerHTML = '<p class="error">調べられませんでした。キーが正しいか、利用できる状態か確かめてください。</p>';
+    aiResultEl.innerHTML = '<p class="error">調べられませんでした。</p><p>' + escapeHtml(e.message || '通信できませんでした。') + '</p>';
   }
   aiButton.textContent = 'AIで詳しく調べる';
   updateAiButton();
