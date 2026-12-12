@@ -63,6 +63,14 @@ async function refresh() {
   const data = await api("/api/me");
   me = data.me; summary = data.summary;
   $("#login-view").hidden = true;
+  if (me.must_change_password) {
+    $("#password-view").hidden = false;
+    $("#app-view").hidden = true;
+    $("#user-box").hidden = false;
+    $("#user-name").textContent = `${me.name}さん（${me.role}／${me.dept}）`;
+    return;
+  }
+  $("#password-view").hidden = true;
   $("#app-view").hidden = false;
   $("#user-box").hidden = false;
   $("#user-name").textContent = `${me.name}さん（${me.role}／${me.dept}）`;
@@ -162,15 +170,15 @@ async function loadRecords() {
   $("#record-list").innerHTML = `<table>
     <thead><tr><th>日付</th><th>職員</th><th>種類</th><th>時間</th><th>状態</th><th>期限・残り</th><th>理由</th><th class="no-print">操作</th></tr></thead>
     <tbody>${records.map((r) => `<tr>
-      <td>${esc(r.date)}</td><td>${esc(r.staff_name)}</td>
-      <td>${esc(r.kind)}${r.leave_kind ? `（${esc(r.leave_kind)}）` : ""}${r.holiday_work ? "・休日出勤" : ""}</td>
-      <td>${fmt(r.minutes)}</td>
-      <td><span class="tag">${esc(r.status)}</span>${r.leave_status ? ` <span class="tag ${r.leave_status === "期限切れ" ? "tag-alert" : ""}">${esc(r.leave_status)}</span>` : ""}</td>
-      <td>${r.kind === "振替・代休"
+      <td data-label="日付">${esc(r.date)}</td><td data-label="職員">${esc(r.staff_name)}</td>
+      <td data-label="種類">${esc(r.kind)}${r.leave_kind ? `（${esc(r.leave_kind)}）` : ""}${r.holiday_work ? "・休日出勤" : ""}</td>
+      <td data-label="時間">${fmt(r.minutes)}</td>
+      <td data-label="状態"><span class="tag">${esc(r.status)}</span>${r.leave_status ? ` <span class="tag ${r.leave_status === "期限切れ" ? "tag-alert" : ""}">${esc(r.leave_status)}</span>` : ""}</td>
+      <td data-label="期限・残り">${r.kind === "振替・代休"
         ? (r.deadline ? `期限 ${esc(r.deadline)}` : "期限は未確定") + `／残り ${fmt(r.remaining_minutes)}`
         : ""}</td>
-      <td>${esc(r.reason)}${r.return_reason ? `<br><span class="tag tag-warn">差し戻しの理由: ${esc(r.return_reason)}</span>` : ""}</td>
-      <td class="no-print">${recordActions(r)}${stampButtons(r)}</td></tr>`).join("")}
+      <td data-label="理由">${esc(r.reason)}${r.return_reason ? `<br><span class="tag tag-warn">差し戻しの理由: ${esc(r.return_reason)}</span>` : ""}</td>
+      <td data-label="操作" class="no-print">${recordActions(r)}${stampButtons(r)}</td></tr>`).join("")}
     </tbody></table>`;
 }
 
@@ -205,9 +213,9 @@ function catCells(cats) {
   const keys = ["A", "B", "C", "D"];
   const over = (cats["B_125"] || 0) + (cats["B_135"] || 0);
   const overNight = (cats["E_150"] || 0) + (cats["E_160"] || 0);
-  return keys.map((k) => `<td>${cats[k] ? fmtHours(cats[k]) : ""}</td>`).join("") +
-    `<td>${over ? fmtHours(over) : ""}</td><td>${overNight ? fmtHours(overNight) : ""}</td>` +
-    `<td>${cats["時刻なし"] ? fmtHours(cats["時刻なし"]) : ""}</td>`;
+  return keys.map((k) => `<td class="col-num">${cats[k] ? fmtHours(cats[k]) : ""}</td>`).join("") +
+    `<td class="col-num">${over ? fmtHours(over) : ""}</td><td class="col-num">${overNight ? fmtHours(overNight) : ""}</td>` +
+    `<td class="col-num">${cats["時刻なし"] ? fmtHours(cats["時刻なし"]) : ""}</td>`;
 }
 function renderOrderBook(book) {
   const s = book.staff, exp = s.expense || {};
@@ -229,29 +237,29 @@ function renderOrderBook(book) {
     return;
   }
   const rows = book.rows.map((r) => `<tr>
-    <td>${esc(r.date.slice(5))}（${esc(r.weekday)}）<br>${esc(r.day_type)}</td>
-    <td>${esc(r.status)}${r.status !== "承認済み" ? "<br>（累計に入れていません）" : ""}<br>累計 ${fmtHours(r.cumulative_minutes)}時間</td>
-    <td>${esc(r.reason)}</td>
-    <td>${r.order_start ? `${esc(r.order_start)}〜${esc(r.order_end)}` : "―"}<br>命令者 ${esc(r.commander || "―")}</td>
-    <td>${stampText(r.stamps, "従事者確認")}</td>
-    <td>${r.change_start ? `${esc(r.change_start)}〜${esc(r.change_end)}` : "―"}</td>
+    <td class="col-date">${esc(r.date.slice(5))}（${esc(r.weekday)}）<br>${esc(r.day_type)}<br>${esc(r.status)}${r.status !== "承認済み" ? "<br>（累計外）" : ""}<br>累計 ${fmtHours(r.cumulative_minutes)}</td>
+    <td class="col-reason">${esc(r.reason)}</td>
+    <td class="col-order">命令 ${r.order_start ? `${esc(r.order_start)}〜${esc(r.order_end)}` : "―"}${r.change_start ? `<br>変更 ${esc(r.change_start)}〜${esc(r.change_end)}` : ""}<br>命令者 ${esc(r.commander || "―")}<br>従事者 ${stampText(r.stamps, "従事者確認")}</td>
     ${catCells(r.categories)}
-    <td>${r.weekly_excess_minutes === null ? "未確定" : fmtHours(r.weekly_excess_minutes)}</td>
-    <td>${r.sub_date ? `${esc(r.sub_date)}<br>${esc(r.sub_start || "")}〜${esc(r.sub_end || "")}` : "―"}</td>
-    <td>${(r.breaks || []).map((b) => `${esc(b.start)}〜${esc(b.end)} ${esc(b.note)}`).join("<br>") || "―"}</td>
-    <td>${esc(r.status)}<br>係長 ${stampText(r.stamps, "係長")}<br>課長補佐 ${stampText(r.stamps, "課長補佐")}<br>主務課長 ${stampText(r.stamps, "主務課長")}</td>
+    <td class="col-num">${r.weekly_excess_minutes === null ? "未確定" : fmtHours(r.weekly_excess_minutes)}</td>
+    <td class="col-sub">${r.sub_date ? `${esc(r.sub_date)}<br>${esc(r.sub_start || "")}〜${esc(r.sub_end || "")}` : "―"}</td>
+    <td class="col-note">${(r.breaks || []).map((b) => `${esc(b.start)}〜${esc(b.end)} ${esc(b.note)}`).join("<br>") || "―"}</td>
+    <td class="col-stamp">係長 ${stampText(r.stamps, "係長")}<br>課長補佐 ${stampText(r.stamps, "課長補佐")}<br>主務課長 ${stampText(r.stamps, "主務課長")}</td>
   </tr>`).join("");
-  const totals = book.totals;
-  $("#orderbook").innerHTML = head + `<div class="ledger-wrap"><table class="ledger">
-    <thead><tr><th>日付・区分</th><th>状態・累計</th><th>従事事務の内容</th><th>勤務命令</th><th>従事者</th>
-    <th>勤務命令の変更</th><th>A125%</th><th>B150%</th><th>C135%</th><th>D160%</th>
-    <th>B 60時間超・通常</th><th>E 60時間超・深夜</th><th>時刻なし</th>
-    <th>週38時間45分超割増0.25対象</th><th>振替・代休の指定</th>
+  $("#orderbook").innerHTML = head + `<div class="ledger-wrap"><table class="ledger ledger-order">
+    <thead><tr><th>日付・区分<br>状態・累計</th><th>従事事務の内容</th><th>勤務命令・変更<br>命令者・従事者</th>
+    <th>A<br>125%</th><th>B<br>150%</th><th>C<br>135%</th><th>D<br>160%</th>
+    <th>B<br>60超・通常</th><th>E<br>60超・深夜</th><th>時刻<br>なし</th>
+    <th>週超<br>0.25対象</th><th>振替・代休<br>の指定</th>
     <th>備考（休憩・休息等）</th><th>決裁</th></tr></thead>
     <tbody>${rows}</tbody>
-    <tfoot><tr><th colspan="6">合計（時間数。承認待ちの行も含む。累計は承認済みだけ）</th>${catCells(totals)}
-    <td>${book.weekly_excess_total === null ? "未確定（週の起算日）" : fmtHours(book.weekly_excess_total)}</td>
-    <td colspan="3">起票・確認・審査は各行の印と履歴で確認できます</td></tr></tfoot>
+    <tfoot>
+    <tr><th colspan="3">合計（承認済み。時間数）</th>${catCells(book.totals_approved || {})}
+    <td>${book.weekly_excess_total === null ? "未確定" : fmtHours(book.weekly_excess_total)}</td>
+    <td colspan="3">起票・確認・審査は各行の印と履歴で確認できます</td></tr>
+    <tr><th colspan="3">承認待ち（仮の区分。給与CSVには入れません）</th>${catCells(book.totals_pending || {})}
+    <td colspan="4"></td></tr>
+    </tfoot>
     </table></div>
     <p class="note">区分の率と深夜（22時〜翌5時）、60時間の境目は、${esc(book.ledger_source)}によります。累計は承認済みの記録だけを数え、休日勤務を含めません（週休日の分は含めます。時間外勤務命令簿の留意事項）。承認前の行の区分は仮の表示で、給与CSVの区分と一致します。金額（時間単価・手当額）は計算しません。</p>`;
 }
@@ -343,7 +351,11 @@ async function loadStaff() {
       <label>事業<input id="exp-business-${esc(s.id)}" value="${esc(e.business || "")}"></label>
       <label>予算所属<input id="exp-budget-${esc(s.id)}" value="${esc(e.budget_dept || "")}"></label>
       <button type="button" class="btn btn-sub btn-small" data-profile="${esc(s.id)}">修正する</button>
-      </div></fieldset>`;
+      ${s.id !== me.id ? `<button type="button" class="btn btn-sub btn-small" data-reset="${esc(s.id)}">合言葉を初期化する</button>` : ""}
+      ${s.id !== me.id ? `<button type="button" class="btn btn-sub btn-small" data-active="${esc(s.id)}" data-next="${s.active ? "0" : "1"}">${s.active ? "無効にする" : "有効に戻す"}</button>` : ""}
+      </div>
+      <p class="note">${s.is_sample ? "架空のサンプル職員です。" : ""}${s.active ? "" : "無効になっています（ログインできません）。"}${s.must_change_password ? "合言葉の変更待ちです。" : ""}</p>
+      </fieldset>`;
   }).join("");
 }
 
@@ -367,7 +379,8 @@ $("#history-filter").addEventListener("input", renderHistory);
 function syncKindFields() {
   const kind = document.querySelector('#record-form [name="kind"]').value;
   document.querySelectorAll("#record-form [data-kind]").forEach((el) => {
-    el.hidden = el.dataset.kind !== kind;
+    // data-kind="時間外 振替・代休" のように複数書ける
+    el.hidden = !el.dataset.kind.split(" ").includes(kind);
   });
 }
 
@@ -523,6 +536,31 @@ $("#import-btn").addEventListener("click", async () => {
   } catch (err) { showError(err.message); }
 });
 $("#staff-list").addEventListener("click", async (e) => {
+  const resetBtn = e.target.closest("button[data-reset]");
+  if (resetBtn) {
+    showError("");
+    try {
+      const res = await api("/api/staff/reset-password", { id: resetBtn.dataset.reset });
+      $("#staff-action-result").innerHTML =
+        `<div class="reason-box"><p>${esc(res.staff.name)}さんの仮の合言葉は ` +
+        `<strong>${esc(res.temporary_password)}</strong> です。この表示は1回だけです。</p>` +
+        "<p>本人に直接渡してください。本人はこの合言葉でログインし、新しい合言葉に変えます。初期化したことは履歴に残ります。</p></div>";
+      $("#staff-action-result").scrollIntoView({ block: "nearest" });
+      await loadStaff(); await loadHistory();
+    } catch (err) { showError(err.message); }
+    return;
+  }
+  const activeBtn = e.target.closest("button[data-active]");
+  if (activeBtn) {
+    showError("");
+    try {
+      const res = await api("/api/staff/active",
+        { id: activeBtn.dataset.active, active: activeBtn.dataset.next === "1" });
+      showMessage(`${res.staff.name}さんを${res.staff.active ? "有効にしました" : "無効にしました"}。`);
+      await refresh();
+    } catch (err) { showError(err.message); }
+    return;
+  }
   const btn = e.target.closest("button[data-profile]");
   if (!btn) return;
   const id = btn.dataset.profile;
@@ -584,8 +622,13 @@ $("#book-staff").addEventListener("change", () => loadBooks().catch((e) => showE
 $("#book-month").addEventListener("change", () => loadBooks().catch((e) => showError(e.message)));
 function printOnly(sectionId) {
   document.body.classList.add("print-" + sectionId);
+  const cleanup = () => {
+    document.body.classList.remove("print-" + sectionId);
+    window.removeEventListener("afterprint", cleanup);
+  };
+  window.addEventListener("afterprint", cleanup);
   window.print();
-  document.body.classList.remove("print-" + sectionId);
+  setTimeout(cleanup, 1000);
 }
 $("#orderbook-print").addEventListener("click", () => printOnly("orderbook-section"));
 $("#leavebook-print").addEventListener("click", () => printOnly("leavebook-section"));
@@ -615,5 +658,39 @@ for (const name of ["order_start", "order_end", "change_start", "change_end",
                     "break_start", "break_end"])
   document.querySelector(`#record-form [name="${name}"]`)
     .addEventListener("change", syncMinutesFromTimes);
+
+async function changePassword(form, errorEl) {
+  const f = new FormData(form);
+  if (f.get("new_password") !== f.get("new_password2")) {
+    throw new Error("新しい合言葉が2つとも同じではありません。入力を確かめてください");
+  }
+  await api("/api/password/change", {
+    current_password: f.get("current_password"),
+    new_password: f.get("new_password"),
+  });
+  form.reset();
+  showMessage("合言葉を変更しました。");
+  await refresh();
+}
+for (const id of ["#password-form", "#password-form2"]) {
+  $(id).addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      $("#password-error").hidden = true;
+      await changePassword(e.target);
+    } catch (err) {
+      if (!$("#password-view").hidden) {
+        const el = $("#password-error");
+        el.textContent = err.message; el.hidden = false;
+      } else {
+        showError(err.message);
+      }
+    }
+  });
+}
+// 試用注記は、サンプル職員が有効な間だけ出す
+fetch("/api/sample-note").then((r) => r.json()).then((d) => {
+  $("#sample-note").hidden = !d.show_sample_note;
+}).catch(() => { $("#sample-note").hidden = true; });
 
 refresh().catch(() => { /* 未ログインならログイン画面のまま */ });

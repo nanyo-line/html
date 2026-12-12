@@ -68,7 +68,8 @@ def check_password(staff, password):
 
 
 def make_staff(sid, name, dept, role, password, dept_from="2000-01-01",
-               title="", expense=None):
+               title="", expense=None, is_sample=False,
+               must_change_password=False):
     salt, digest = hash_password(password)
     return {"id": sid, "name": name, "dept": dept, "role": role,
             "title": title,  # 職（役職）。振替等命令確認簿の「職」欄
@@ -76,6 +77,11 @@ def make_staff(sid, name, dept, role, password, dept_from="2000-01-01",
             "expense": expense or {"account": "", "kan": "", "kou": "", "moku": "",
                                    "business": "", "budget_dept": ""},
             "active": True, "salt": salt, "password_hash": digest,
+            # 架空のサンプル職員かどうか。ログイン画面の試用注記は、
+            # 有効なサンプル職員が残っている間だけ出す（実運用で確実に消える形）
+            "is_sample": is_sample,
+            # 初期化・一括登録の直後は、次回ログインで本人が合言葉を変える
+            "must_change_password": must_change_password,
             "dept_history": [{"dept": dept, "from": dept_from}]}
 
 
@@ -85,13 +91,13 @@ def seed():
                       "business": "○○事業（架空）", "budget_dept": "○○課"}
     staff = [
         make_staff("S001", "架空 太郎", "○○課○○係", "一般の職員", "sample001",
-                   title="主事", expense=dict(sample_expense)),
+                   title="主事", expense=dict(sample_expense), is_sample=True),
         make_staff("S002", "架空 花子", "○○課○○係", "一般の職員", "sample002",
-                   title="主事", expense=dict(sample_expense)),
+                   title="主事", expense=dict(sample_expense), is_sample=True),
         make_staff("K001", "架空 課長", "○○課○○係", "幹部職員", "samplek01",
-                   title="課長", expense=dict(sample_expense)),
+                   title="課長", expense=dict(sample_expense), is_sample=True),
         make_staff("P001", "架空 給与", "△△課給与係", "給与担当", "samplep01",
-                   title="主事"),
+                   title="主事", is_sample=True),
     ]
     return {
         "staff": staff,
@@ -114,7 +120,13 @@ def seed():
 def load():
     if os.path.exists(DATA_PATH):
         with open(DATA_PATH, encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+        for s in data.get("staff", []):
+            s.setdefault("must_change_password", False)
+            if "is_sample" not in s:
+                s["is_sample"] = (s.get("id") in ("S001", "S002", "K001", "P001")
+                                  and str(s.get("name", "")).startswith("架空"))
+        return data
     data = seed()
     save(data)
     return data
@@ -431,12 +443,15 @@ def order_book(data, viewer, staff_id, month, approved_only=False):
     # 承認前の行は、承認済み累計を起点に区分を仮に示し、累計は進めない。
     cumulative = 0
     rows, totals = [], {}
+    totals_approved, totals_pending = {}, {}
     for r in rows_recs:
         cls = classify_record(r, cumulative)
         if r["status"] == "承認済み":
             cumulative = cls["cumulative_after"]
         for k, v in cls["categories"].items():
             totals[k] = totals.get(k, 0) + v
+            bucket = totals_approved if r["status"] == "承認済み" else totals_pending
+            bucket[k] = bucket.get(k, 0) + v
         row = public_record(data, r, today_jst())
         row.update({"day_type": cls["day_type"], "categories": cls["categories"],
                     "total_minutes": cls["total_minutes"],
@@ -447,7 +462,9 @@ def order_book(data, viewer, staff_id, month, approved_only=False):
         rows.append(row)
     return {
         "staff": public_staff(target), "month": month, "rows": rows,
-        "totals": totals, "cumulative_minutes": cumulative,
+        "totals": totals, "totals_approved": totals_approved,
+        "totals_pending": totals_pending,
+        "cumulative_minutes": cumulative,
         "weekly_excess_total": (sum(r["weekly_excess_minutes"] or 0 for r in rows)
                                 if week_known else None),
         "form": "60時間超用" if cumulative > SIXTY_HOUR_MINUTES else "60時間以下用",
@@ -480,10 +497,14 @@ def leave_book(data, viewer, staff_id, month):
         row.update({"work_cumulative": work_cum, "taken_cumulative": taken_cum,
                     "balance_minutes": r["minutes"] - r.get("taken_minutes", 0)})
         rows.append(row)
+    month_end = (date.fromisoformat(month_start) + timedelta(days=32)).replace(day=1) \
+        - timedelta(days=1)
     return {"staff": public_staff(target), "month": month, "rows": rows,
             "carryover_minutes": carryover,
+            # 未消化分は対象月の終わり時点。後の月の記録を混ぜない
             "undigested_minutes": sum(r["minutes"] - r.get("taken_minutes", 0)
-                                      for r in recs),
+                                      for r in recs
+                                      if r["date"] <= month_end.isoformat()),
             "ledger_source": LEDGER_SOURCE}
 
 
@@ -521,6 +542,8 @@ def can_edit(data, viewer, rec):
 
 def public_staff(s):
     out = {k: s.get(k, "") for k in ("id", "name", "dept", "role", "title", "active")}
+    out["is_sample"] = bool(s.get("is_sample"))
+    out["must_change_password"] = bool(s.get("must_change_password"))
     out["expense"] = s.get("expense") or {"account": "", "kan": "", "kou": "",
                                           "moku": "", "business": "", "budget_dept": ""}
     return out
@@ -588,8 +611,11 @@ def summary(data, viewer, today):
                     if can_view(data, viewer, r)]
         work, over, leave = visible("勤務日"), visible("時間外"), visible("振替・代休")
         week_end = min(period[1], today) if period else None
-        week_total = sum_minutes(work, period[0], week_end) if period else None
+        # 週の勤務合計は通常勤務（勤務日）と時間外の両方。時間外は別に記録する決まりのため
+        week_total = (sum_minutes(work, period[0], week_end)
+                      + sum_minutes(over, period[0], week_end)) if period else None
         week_future = (sum_minutes(work, today + timedelta(days=1), period[1])
+                       + sum_minutes(over, today + timedelta(days=1), period[1])
                        if period and period[1] > today else 0)
         def counted(recs, lo, hi, statuses):
             return sum(classify_record(r, 0)["counted_minutes"] for r in recs
@@ -684,17 +710,39 @@ class Handler(SimpleHTTPRequestHandler):
         for part in cookie.split(";"):
             part = part.strip()
             if part.startswith("session="):
-                sid = SESSIONS.get(part[len("session="):])
+                entry = SESSIONS.get(part[len("session="):])
+                if not entry:
+                    return None
+                sid, expires = entry
+                if expires < now_jst().isoformat(timespec="seconds"):
+                    SESSIONS.pop(part[len("session="):], None)
+                    return None
                 return next((s for s in data["staff"] if s["id"] == sid and s["active"]), None)
+        return None
+
+    def must_change_block(self, v):
+        """合言葉の変更が済むまで、変更とログアウト以外の操作を止める。"""
+        if v.get("must_change_password"):
+            return self.error("合言葉を変更してから使ってください。"
+                              "画面の「合言葉の変更」から新しい合言葉を設定できます", 403)
         return None
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/api/sample-note":
+            with LOCK:
+                data = load()
+                show = any(s.get("is_sample") and s.get("active")
+                           for s in data["staff"])
+                return self.send_json({"ok": True, "show_sample_note": show})
         if parsed.path == "/api/me":
             with LOCK:
                 data = load(); v = self.viewer(data)
                 if not v:
                     return self.error("ログインが必要です。職員IDと合言葉を入力してください", 401)
+                if v.get("must_change_password"):
+                    return self.send_json({"ok": True, "me": public_staff(v),
+                                           "summary": None})
                 return self.send_json({"ok": True, "me": public_staff(v),
                                        "summary": summary(data, v, today_jst())})
         if parsed.path == "/api/records":
@@ -702,6 +750,8 @@ class Handler(SimpleHTTPRequestHandler):
                 data = load(); v = self.viewer(data)
                 if not v:
                     return self.error("ログインが必要です", 401)
+                if self.must_change_block(v):
+                    return
                 q = parse_qs(parsed.query)
                 month = (q.get("month") or [""])[0]
                 today = today_jst()
@@ -709,6 +759,20 @@ class Handler(SimpleHTTPRequestHandler):
                         if can_view(data, v, r)
                         and (not month or r["date"].startswith(month))]
                 recs.sort(key=lambda r: (r["date"], r["id"]))
+                # 区分の内訳は命令簿と同じ計算（承認済みの累計、60時間の境目）にする
+                by_staff_month = {}
+                for r in recs:
+                    if r["kind"] == "時間外" and r["status"] != "取り消し":
+                        by_staff_month.setdefault(
+                            (r["staff_id"], r["date"][:7]), []).append(r)
+                for group in by_staff_month.values():
+                    cumulative = 0
+                    for r in group:
+                        cls = classify_record(r, cumulative)
+                        r["categories"] = cls["categories"]
+                        r["total_minutes"] = cls["total_minutes"]
+                        if r["status"] == "承認済み":
+                            cumulative = cls["cumulative_after"]
                 names = {s["id"]: s["name"] for s in data["staff"]}
                 for r in recs:
                     r["staff_name"] = names.get(r["staff_id"], r["staff_id"])
@@ -718,6 +782,8 @@ class Handler(SimpleHTTPRequestHandler):
                 data = load(); v = self.viewer(data)
                 if not v:
                     return self.error("ログインが必要です", 401)
+                if self.must_change_block(v):
+                    return
                 q = parse_qs(parsed.query)
                 staff_id = (q.get("staff_id") or [v["id"]])[0]
                 month = (q.get("month") or [today_jst().strftime("%Y-%m")])[0]
@@ -734,9 +800,12 @@ class Handler(SimpleHTTPRequestHandler):
                 data = load(); v = self.viewer(data)
                 if not v:
                     return self.error("ログインが必要です", 401)
+                if self.must_change_block(v):
+                    return
                 visible = {r["id"] for r in data["records"] if can_view(data, v, r)}
                 hist = [h for h in data["history"]
                         if h["target_id"] in visible or h["actor_id"] == v["id"]
+                        or h["target_id"] == v["id"]
                         or (h["target_id"] == "設定" and v["role"] == "給与担当")]
                 names = {s["id"]: s["name"] for s in data["staff"]}
                 for h in hist:
@@ -747,6 +816,8 @@ class Handler(SimpleHTTPRequestHandler):
                 data = load(); v = self.viewer(data)
                 if not v:
                     return self.error("ログインが必要です", 401)
+                if self.must_change_block(v):
+                    return
                 if v["role"] == "給与担当":
                     staff = data["staff"]
                 elif v["role"] == "幹部職員":
@@ -759,8 +830,12 @@ class Handler(SimpleHTTPRequestHandler):
                 data = load(); v = self.viewer(data)
                 if not v or v["role"] != "給与担当":
                     return self.error("給与CSVの出力は給与担当だけが行えます", 403)
+                if self.must_change_block(v):
+                    return
                 q = parse_qs(parsed.query)
                 month = (q.get("month") or [today_jst().strftime("%Y-%m")])[0]
+                if not re.fullmatch(r"\d{4}-\d{2}", month):
+                    return self.error("対象の月を YYYY-MM の形で指定してください")
                 # 給与CSVに出すのは時間外の記録だけ（勤務日・振替は出さない。指摘6）
                 rows = [r for r in data["records"]
                         if r["status"] == "承認済み" and r["kind"] == "時間外"
@@ -819,8 +894,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return
         if parsed.path.startswith("/api/"):
             return self.error("その操作はありません。画面を読み直してください", 404)
-        # data.json は配らない
-        if parsed.path in ("/data.json", "/server.py"):
+        # 配るのは画面のファイルだけ。データやコードは表示しない
+        if parsed.path not in ("/", "/index.html", "/app.js", "/style.css",
+                               "/favicon.ico"):
             return self.error("このファイルは表示できません", 403)
         return super().do_GET()
 
@@ -839,7 +915,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if not s or not check_password(s, str(body.get("password", ""))):
                     return self.error("職員IDか合言葉が違います。入力を確かめて、もう一度試してください", 401)
                 token = secrets.token_hex(24)
-                SESSIONS[token] = s["id"]
+                SESSIONS[token] = (s["id"], (now_jst() + timedelta(hours=12))
+                                   .isoformat(timespec="seconds"))
                 payload = json.dumps({"ok": True, "me": public_staff(s)},
                                      ensure_ascii=False).encode("utf-8")
                 self.send_response(200)
@@ -860,7 +937,13 @@ class Handler(SimpleHTTPRequestHandler):
                     if part.startswith("session="):
                         SESSIONS.pop(part[len("session="):], None)
                 return self.send_json({"ok": True})
+            if parsed.path not in ("/api/logout", "/api/password/change"):
+                if self.must_change_block(v):
+                    return
             handler = {
+                "/api/password/change": self.change_password,
+                "/api/staff/reset-password": self.reset_password,
+                "/api/staff/active": self.change_active,
                 "/api/records": self.create_record,
                 "/api/records/update": self.update_record,
                 "/api/records/cancel": self.cancel_record,
@@ -931,6 +1014,12 @@ class Handler(SimpleHTTPRequestHandler):
             return None, "土曜・日曜は区分「勤務日」にはできません。週休日か休日を選んでください"
         if day_type == "週休日" and d.weekday() < 5:
             return None, "平日は区分「週休日」にはできません。勤務日か休日（祝日など）を選んでください"
+        for key, label in (("planned_date", "取得の予定日"), ("sub_date", "振替・代休の指定日")):
+            if body.get(key):
+                try:
+                    date.fromisoformat(str(body[key]))
+                except ValueError:
+                    return None, f"{label}が正しくありません。年-月-日で入力してください"
         if kind == "振替・代休":
             if body.get("leave_kind") not in ("振替", "代休"):
                 return None, "振替か代休かを選んでください"
@@ -1044,6 +1133,9 @@ class Handler(SimpleHTTPRequestHandler):
             if v["id"] == rec["staff_id"] and rec["status"] == "承認済み":
                 return self.error("承認後は本人は直せません。幹部職員に差し戻しを頼んでください", 403)
             return self.error("この記録を直す権限がありません", 403)
+        if body.get("kind") and body["kind"] != rec["kind"]:
+            return self.error("記録の種類は変えられません。"
+                              "取り消して、正しい種類で入力し直してください")
         merged = dict(rec); merged.update(body)
         d, err = self.validate_record(data, v, merged, existing=rec)
         if err:
@@ -1063,6 +1155,10 @@ class Handler(SimpleHTTPRequestHandler):
             rec["planned_date"] = body.get("planned_date", rec.get("planned_date"))
             days = data["settings"]["deadline_days"]
             rec["deadline"] = calc_deadline(rec["date"], days["value"])
+            rec["deadline_basis"] = (
+                f"元の休日出勤 {rec['date']} から {days['value']} 日後（出典: {days['source']}）"
+                if days["value"] is not None
+                else "期限の決め方が未確定のため計算していません")
         add_history(data, v["id"], rec["id"],
                     f"記録を直しました（{before} → {rec['date']}、{fmt_minutes(rec['minutes'])}）")
         save(data)
@@ -1107,8 +1203,8 @@ class Handler(SimpleHTTPRequestHandler):
         rec = self.find_record(data, body)
         if not rec or not can_view(data, v, rec):
             return self.error("その記録は見つかりません。一覧を読み直してください", 404)
-        if v["role"] != "幹部職員":
-            return self.error("差し戻しは幹部職員が行います", 403)
+        if v["role"] != "幹部職員" or v["id"] == rec["staff_id"]:
+            return self.error("差し戻しは、自分の課・係の部下の記録について幹部職員が行います", 403)
         if rec["status"] != "承認済み":
             return self.error(f"この記録は「{rec['status']}」のため差し戻せません", 400)
         if not str(body.get("reason", "")).strip():
@@ -1142,12 +1238,16 @@ class Handler(SimpleHTTPRequestHandler):
             if not mine:
                 return self.error(f"「{stage}」は本人が行います", 403)
         elif stage in ("係長", "課長補佐", "主務課長"):
+            if mine:
+                return self.error("自分の記録の決裁はできません", 403)
             if v["role"] != "幹部職員" or title_stage.get(v.get("title")) != stage:
                 return self.error(f"「{stage}」の決裁は、その職の幹部職員が行います"
                                   "（職が登録されていない場合は給与担当へ相談してください）", 403)
         elif stage == "確認":
             return self.approve_record(data, v, body)
         elif stage == "審査":
+            if mine:
+                return self.error("自分の記録の審査はできません", 403)
             if v["role"] != "給与担当":
                 return self.error("「審査」は給与担当が行います", 403)
             if rec["status"] != "承認済み":
@@ -1218,7 +1318,8 @@ class Handler(SimpleHTTPRequestHandler):
             data["staff"].append(make_staff(
                 sid, row["名前"].strip(), row["所属"].strip(), row["立場"],
                 row["合言葉"].strip(), dept_from=today_jst().isoformat(),
-                title=(row.get("職") or "").strip(), expense=expense))
+                title=(row.get("職") or "").strip(), expense=expense,
+                must_change_password=True))
             existing.add(sid); ok += 1
         add_history(data, v["id"], "設定",
                     f"職員をCSVで一括登録しました（成功 {ok}件、失敗 {len(failed)}件）")
@@ -1240,11 +1341,117 @@ class Handler(SimpleHTTPRequestHandler):
         save(data)
         return self.send_json({"ok": True})
 
+    def validate_settings(self, proposed):
+        """設定の値の形を確かめる。数値の範囲外や出典なしを止める。"""
+        ranges = {"weekly_frame_minutes": (1, 7 * 24 * 60),
+                  "overtime_cap_minutes": (0, 31 * 24 * 60),
+                  "alert_warning_minutes": (0, 31 * 24 * 60),
+                  "deadline_days": (0, 3660),
+                  "week_start_weekday": (0, 6),
+                  "fiscal_start_month": (1, 12)}
+        for key, item in (proposed or {}).items():
+            if key not in ranges and key not in ("rounding_rule", "break_rule"):
+                return f"知らない設定です: {key}"
+            value = item.get("value")
+            if value is not None:
+                if key in ranges:
+                    if not isinstance(value, int) or isinstance(value, bool):
+                        return f"「{key}」の値は整数で入力してください"
+                    lo, hi = ranges[key]
+                    if not lo <= value <= hi:
+                        return f"「{key}」の値が範囲（{lo}〜{hi}）の外です。入力を確かめてください"
+                elif not isinstance(value, str) or not value.strip():
+                    return f"「{key}」の値は文字で入力してください"
+                if not str(item.get("source", "")).strip():
+                    return "値を入れる設定には、根拠の出典も入力してください"
+            if item.get("effective"):
+                try:
+                    date.fromisoformat(str(item["effective"]))
+                except ValueError:
+                    return "適用日が正しくありません。年-月-日で入力してください"
+        return None
+
+    def change_password(self, data, v, body):
+        """本人が合言葉を変える。初期化の直後はこの操作だけができる。"""
+        current = str(body.get("current_password", ""))
+        new = str(body.get("new_password", ""))
+        if not check_password(v, current):
+            return self.error("今の合言葉が違います。入力を確かめてください", 401)
+        if len(new) < 8:
+            return self.error("新しい合言葉は8文字以上にしてください")
+        if new == current:
+            return self.error("今の合言葉と同じです。別の合言葉にしてください")
+        salt, digest = hash_password(new)
+        v["salt"], v["password_hash"] = salt, digest
+        v["must_change_password"] = False
+        # 自分以外のログインを切る
+        cookie = self.headers.get("Cookie", "")
+        mine = [p.strip()[len("session="):] for p in cookie.split(";")
+                if p.strip().startswith("session=")]
+        for token, (sid, _exp) in list(SESSIONS.items()):
+            if sid == v["id"] and token not in mine:
+                SESSIONS.pop(token, None)
+        add_history(data, v["id"], v["id"], "合言葉を変更しました")
+        save(data)
+        return self.send_json({"ok": True, "me": public_staff(v)})
+
+    def reset_password(self, data, v, body):
+        """合言葉を忘れたとき、給与担当が仮の合言葉へ初期化する。"""
+        if v["role"] != "給与担当":
+            return self.error("合言葉の初期化は給与担当だけが行えます", 403)
+        s = next((x for x in data["staff"] if x["id"] == body.get("id")), None)
+        if not s:
+            return self.error("職員が見つかりません。一覧を読み直してください", 404)
+        if s["id"] == v["id"]:
+            return self.error("自分の合言葉は初期化できません。"
+                              "「合言葉の変更」から変えてください")
+        temporary = "tmp-" + secrets.token_hex(4)
+        salt, digest = hash_password(temporary)
+        s["salt"], s["password_hash"] = salt, digest
+        s["must_change_password"] = True
+        for token, (sid, _exp) in list(SESSIONS.items()):
+            if sid == s["id"]:
+                SESSIONS.pop(token, None)
+        add_history(data, v["id"], s["id"],
+                    f"{s['name']}さんの合言葉を初期化しました"
+                    "（仮の合言葉でログインし、本人が新しい合言葉に変えます）")
+        save(data)
+        return self.send_json({"ok": True, "temporary_password": temporary,
+                               "staff": public_staff(s)})
+
+    def change_active(self, data, v, body):
+        """職員を無効・有効にする。サンプル職員の削除（無効化）にも使う。"""
+        if v["role"] != "給与担当":
+            return self.error("職員の無効化・有効化は給与担当だけが行えます", 403)
+        s = next((x for x in data["staff"] if x["id"] == body.get("id")), None)
+        if not s:
+            return self.error("職員が見つかりません。一覧を読み直してください", 404)
+        active = bool(body.get("active"))
+        if not active and s["id"] == v["id"]:
+            return self.error("自分自身は無効にできません")
+        if not active and s["role"] == "給与担当" and not any(
+                x["role"] == "給与担当" and x["active"] and x["id"] != s["id"]
+                for x in data["staff"]):
+            return self.error("給与担当が0人になるため無効にできません。"
+                              "先に別の給与担当を登録してください")
+        s["active"] = active
+        if not active:
+            for token, (sid, _exp) in list(SESSIONS.items()):
+                if sid == s["id"]:
+                    SESSIONS.pop(token, None)
+        add_history(data, v["id"], s["id"],
+                    f"{s['name']}さんを{'有効にしました' if active else '無効にしました'}")
+        save(data)
+        return self.send_json({"ok": True, "staff": public_staff(s)})
+
     def preview_settings(self, data, v, body):
         """設定を変える前に、影響する件数を示す（指摘24）。"""
         if v["role"] != "給与担当":
             return self.error("設定の変更は給与担当だけが行えます", 403)
         proposed = body.get("settings") or {}
+        err = self.validate_settings(proposed)
+        if err:
+            return self.error(err)
         changed_keys, deadline_affected = [], 0
         for key, item in proposed.items():
             if key not in data["settings"]:
@@ -1266,6 +1473,9 @@ class Handler(SimpleHTTPRequestHandler):
     def change_settings(self, data, v, body):
         if v["role"] != "給与担当":
             return self.error("設定の変更は給与担当だけが行えます", 403)
+        err = self.validate_settings(body.get("settings") or {})
+        if err:
+            return self.error(err)
         changes = []
         for key, item in (body.get("settings") or {}).items():
             if key not in data["settings"]:

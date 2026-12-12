@@ -97,3 +97,44 @@ table.ledger th:first-child{background:var(--bg-sub)}
   body.print-leavebook-section #leavebook-section>h2,
   body.print-leavebook-section #leavebook-section>.note{display:none!important}
 }
+
+/* 仕上げ（2026-12-12）: 命令簿を通常幅に収める、狭い画面、印刷 */
+table.ledger{font-size:.88rem;white-space:normal}
+table.ledger th,table.ledger td{padding:5px 4px;overflow-wrap:anywhere}
+table.ledger .col-num{text-align:right;white-space:nowrap;width:52px}
+table.ledger .col-date{white-space:nowrap;width:96px}
+table.ledger .col-reason{min-width:110px}
+table.ledger .col-order{white-space:nowrap;width:150px}
+table.ledger .col-sub{white-space:nowrap;width:92px}
+table.ledger .col-note{min-width:96px}
+table.ledger .col-stamp{min-width:118px}
+.ledger-head table.ledger{white-space:normal}
+#password-view{max-width:560px}
+@media (max-width:700px){
+  /* 一覧は横スクロールではなく、1件1枚のカードにして操作ボタンに届く形にする */
+  #record-list{overflow-x:visible}
+  #record-list table{min-width:0}
+  #record-list thead{display:none}
+  #record-list tr{display:block;border:2px solid var(--light);border-radius:8px;
+    padding:8px 12px;margin:12px 0}
+  #record-list td{display:block;border:none;padding:4px 0}
+  #record-list td::before{content:attr(data-label)"：";font-weight:bold}
+  #record-list td:empty{display:none}
+  .row label{flex:1 1 100%}
+  .row label input,.row label select{max-width:none}
+  label input,label select,label textarea{max-width:none}
+  .toc{gap:8px}
+}
+@media print{
+  @page{size:A4 landscape;margin:10mm}
+  body.print-list-section{ }
+  .app-header,.toc,#band,#message,#error,#login-view,#password-view,
+  #input-section,#basis-section,#payroll-section,#password-section,
+  #history-section,.no-print,#reason-area{display:none!important}
+  main section{margin:0}
+  h2{border:none;padding:0}
+  table.ledger{font-size:9pt}
+  table.ledger th,table.ledger td{padding:3px}
+  .ledger-wrap{overflow:visible}
+  a{color:inherit;text-decoration:none}
+}
