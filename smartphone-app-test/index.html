@@ -20,6 +20,11 @@
   .address { margin-top:20px; font-size:22px; line-height:1.4; font-weight:800; overflow-wrap:anywhere; }
   .meta { margin-top:8px; color:#5b6774; font-size:14px; line-height:1.6; }
   .map { margin-top:16px; width:100%; height:420px; border:0; border-radius:16px; background:#e8edf2; display:none; }
+  .route-info { display:none; margin-top:18px; padding:16px; border-radius:16px; background:#fff; line-height:1.7; font-size:16px; }
+  .route-info h2 { font-size:17px; margin:0 0 8px; }
+  .route-info p { margin:0 0 8px; }
+  .route-info ol { margin:8px 0 0; padding-left:1.4em; }
+  .route-info li { margin:4px 0; }
   .google-link { display:none; margin-top:14px; min-height:52px; border:2px solid #1769d6; border-radius:14px; color:#0f4fa8; font-size:17px; font-weight:700; padding:13px; text-align:center; text-decoration:none; background:#fff; }
   .note { margin-top:14px; color:#5b6774; font-size:12px; line-height:1.6; }
   .error { color:#b3261e; font-weight:700; }
@@ -45,9 +50,10 @@
   <div id="address" class="address" aria-live="polite"></div>
   <div id="meta" class="meta"></div>
   <iframe id="map" class="map" title="現在地から行きたい場所までの経路" loading="lazy"></iframe>
+  <section id="routeInfo" class="route-info" aria-live="polite"></section>
   <a id="googleLink" class="google-link" href="#" target="_blank" rel="noopener">Googleマップで開く</a>
 
-  <p class="note">経路を表示するため、現在地と行きたい場所を Google に送ります。住所を表示するため、現在地を OpenStreetMap に送ります。このアプリには保存しません。</p>
+  <p class="note">経路を表示するため、現在地と行きたい場所を Google に送ります。住所と文字の説明のため、現在地と行きたい場所を OpenStreetMap に送ります。このアプリには保存しません。</p>
 </main>
 <script>
 const destinationEl = document.getElementById('destination');
@@ -57,6 +63,7 @@ const addressEl = document.getElementById('address');
 const metaEl = document.getElementById('meta');
 const mapEl = document.getElementById('map');
 const googleLinkEl = document.getElementById('googleLink');
+const routeInfoEl = document.getElementById('routeInfo');
 const modeButtons = Array.from(document.querySelectorAll('.mode'));
 let selectedMode = modeButtons[0];
 
@@ -81,6 +88,7 @@ function showError(message) {
   metaEl.innerHTML = '<span class="error"></span>';
   metaEl.firstChild.textContent = message;
   mapEl.style.display = 'none';
+  routeInfoEl.style.display = 'none';
   googleLinkEl.style.display = 'none';
   routeButton.disabled = false;
   routeButton.textContent = 'もう一度試す';
@@ -92,6 +100,67 @@ async function showAddress(lat, lon) {
   if (!response.ok) throw new Error('address');
   const data = await response.json();
   return data.display_name || '住所が分かりませんでした';
+}
+
+function formatDistance(meters) {
+  if (meters < 1000) return '約' + Math.round(meters / 10) * 10 + 'm';
+  return '約' + (meters / 1000).toFixed(1) + 'km';
+}
+function formatDuration(seconds) {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  if (minutes < 60) return '約' + minutes + '分';
+  return '約' + Math.floor(minutes / 60) + '時間' + (minutes % 60 ? (minutes % 60) + '分' : '');
+}
+function straightDistance(lat1, lon1, lat2, lon2) {
+  const r = 6371000, p = Math.PI / 180;
+  const a = Math.sin((lat2-lat1)*p/2)**2 + Math.cos(lat1*p)*Math.cos(lat2*p)*Math.sin((lon2-lon1)*p/2)**2;
+  return 2 * r * Math.asin(Math.sqrt(a));
+}
+const modifierText = { left:'左へ曲がります', right:'右へ曲がります', 'slight left':'少し左へ進みます', 'slight right':'少し右へ進みます', 'sharp left':'大きく左へ曲がります', 'sharp right':'大きく右へ曲がります', straight:'まっすぐ進みます', uturn:'Uターンします' };
+async function showRouteInfo(lat, lon, destination, mode, modeLabel) {
+  routeInfoEl.style.display = 'block';
+  routeInfoEl.innerHTML = '<h2>主な経路</h2><p>文字の説明を作っています…</p>';
+  try {
+    const geoUrl = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=ja&q=' + encodeURIComponent(destination);
+    const geoRes = await fetch(geoUrl, { headers: { 'Accept': 'application/json' } });
+    if (!geoRes.ok) throw new Error('geocode');
+    const places = await geoRes.json();
+    if (!places.length) throw new Error('notfound');
+    const destLat = Number(places[0].lat), destLon = Number(places[0].lon);
+    if (mode === 'transit') {
+      routeInfoEl.innerHTML = '<h2>主な経路</h2><p>行きたい場所までは、直線で' + formatDistance(straightDistance(lat, lon, destLat, destLon)) + 'です。</p><p>公共交通機関は、乗り換えや時刻が変わるため、詳しい経路は下の「Googleマップで開く」から確認してください。</p>';
+      return;
+    }
+    const profile = { driving:'routed-car', walking:'routed-foot', bicycling:'routed-bike' }[mode];
+    const routeUrl = 'https://routing.openstreetmap.de/' + profile + '/route/v1/driving/' + lon + ',' + lat + ';' + destLon + ',' + destLat + '?overview=false&steps=true';
+    const routeRes = await fetch(routeUrl);
+    if (!routeRes.ok) throw new Error('route');
+    const data = await routeRes.json();
+    if (!data.routes || !data.routes.length) throw new Error('noroute');
+    const route = data.routes[0];
+    const steps = route.legs[0].steps || [];
+    const arrival = new Date(Date.now() + route.duration * 1000).toLocaleTimeString('ja-JP', { hour:'2-digit', minute:'2-digit' });
+    const roadMap = new Map();
+    steps.forEach((s) => {
+      const name = s.ref || s.name;
+      if (name) roadMap.set(name, (roadMap.get(name) || 0) + s.distance);
+    });
+    const roads = Array.from(roadMap.entries()).sort((a,b) => b[1]-a[1]).slice(0,4)
+      .map(([name, d]) => name + '（' + formatDistance(d) + '）').join('、');
+    const turns = steps.filter((s) => ['turn','roundabout','rotary','merge','fork','end of road'].includes(s.maneuver.type))
+      .slice(0,5).map((s) => {
+        const action = modifierText[s.maneuver.modifier] || '進みます';
+        const road = s.ref || s.name;
+        return '<li>' + (road ? road + 'へ、' : '') + action + '。その後' + formatDistance(s.distance) + '進みます。</li>';
+      }).join('');
+    routeInfoEl.innerHTML = '<h2>主な経路</h2>'
+      + '<p>' + modeLabel + 'で、距離は' + formatDistance(route.distance) + '、時間は' + formatDuration(route.duration) + 'です。今出ると、到着は' + arrival + 'ごろです。</p>'
+      + (roads ? '<p>主な道は、' + roads + 'です。</p>' : '')
+      + (turns ? '<p>主な曲がり角は、次のとおりです。</p><ol>' + turns + '</ol>' : '')
+      + '<p>この文字の説明はOpenStreetMapの経路です。Googleマップの経路と違う場合があります。交通状況は含みません。</p>';
+  } catch (e) {
+    routeInfoEl.innerHTML = '<h2>主な経路</h2><p>文字の説明を取得できませんでした。地図と、下の「Googleマップで開く」は使えます。</p>';
+  }
 }
 
 routeButton.addEventListener('click', () => {
@@ -122,6 +191,7 @@ routeButton.addEventListener('click', () => {
     } catch (e) {
       addressEl.textContent = '現在地の住所を取得できませんでした';
     }
+    await showRouteInfo(lat, lon, destination, mode, selectedMode.textContent);
     routeButton.disabled = false;
     routeButton.textContent = '経路を表示';
   }, (error) => {
