@@ -52,15 +52,6 @@
   <iframe id="map" class="map" title="現在地から行きたい場所までの経路" loading="lazy"></iframe>
   <section id="routeInfo" class="route-info" aria-live="polite"></section>
   <section id="nearbyInfo" class="route-info" aria-live="polite"></section>
-  <section id="aiInfo" class="route-info" style="display:block">
-    <h2>AIで詳しく調べる（任意）</h2>
-    <p>自分のGemini APIキーを使うと、行きたい場所の近くの主な情報を、検索して説明します。キーはこの画面の中だけに置き、保存しません。画面を閉じると消えます。</p>
-    <label for="apiKey">Gemini APIキー</label>
-    <input id="apiKey" type="password" placeholder="「ここに自分のGemini APIキーを入れる」" autocomplete="off">
-    <button id="aiButton" class="main-button" type="button" disabled>AIで詳しく調べる</button>
-    <div id="aiHint" class="hint">先に経路を表示し、キーを入れると押せます。利用料金がかかる場合があります。</div>
-    <div id="aiResult" aria-live="polite"></div>
-  </section>
   <a id="googleLink" class="google-link" href="#" target="_blank" rel="noopener">Googleマップで開く</a>
 
   <p class="note">経路を表示するため、現在地と行きたい場所を Google に送ります。住所・文字の説明・近くの主な場所のため、現在地と行きたい場所を OpenStreetMap と Wikipedia に送ります。このアプリには保存しません。</p>
@@ -75,12 +66,6 @@ const mapEl = document.getElementById('map');
 const googleLinkEl = document.getElementById('googleLink');
 const routeInfoEl = document.getElementById('routeInfo');
 const nearbyInfoEl = document.getElementById('nearbyInfo');
-const apiKeyEl = document.getElementById('apiKey');
-const aiButton = document.getElementById('aiButton');
-const aiHintEl = document.getElementById('aiHint');
-const aiResultEl = document.getElementById('aiResult');
-let lastDestination = '';
-let lastNearbyText = '';
 const modeButtons = Array.from(document.querySelectorAll('.mode'));
 let selectedMode = modeButtons[0];
 
@@ -177,7 +162,6 @@ async function showNearbyInfo(destLat, destLon) {
     nearbyInfoEl.innerHTML = '<h2>近くの主な場所</h2><p>近くの主な場所を取得できませんでした。Googleマップで確認してください。</p>';
     return;
   }
-  lastNearbyText = top.map((item) => item.name + '（' + item.kind + '、' + formatDistance(item.distance) + '）').join('、');
   nearbyInfoEl.innerHTML = '<h2>近くの主な場所</h2><ol>'
     + top.map((item) => '<li>' + escapeHtml(item.name) + '（' + item.kind + '、行きたい場所から' + formatDistance(item.distance) + (item.hours ? '、営業時間 ' + escapeHtml(item.hours) : '') + '）</li>').join('')
     + '</ol><p>OpenStreetMapとWikipediaの情報です。営業時間などは変わる場合があります。</p>';
@@ -233,8 +217,6 @@ async function showRouteInfo(lat, lon, destination, mode, modeLabel) {
 routeButton.addEventListener('click', () => {
   const destination = destinationEl.value.trim();
   if (!destination) return;
-  lastDestination = destination;
-  updateAiButton();
   if (!navigator.geolocation) {
     showError('この端末では位置情報を使えません。');
     return;
@@ -268,58 +250,6 @@ routeButton.addEventListener('click', () => {
     else if (error.code === error.TIMEOUT) showError('位置を取得できませんでした。空が見える場所で、もう一度試してください。');
     else showError('位置を取得できませんでした。もう一度試してください。');
   }, { enableHighAccuracy:true, timeout:15000, maximumAge:0 });
-});
-function updateAiButton() {
-  const ready = Boolean(lastDestination && apiKeyEl.value.trim());
-  aiButton.disabled = !ready;
-  aiHintEl.textContent = ready ? '利用料金がかかる場合があります。' : '先に経路を表示し、キーを入れると押せます。利用料金がかかる場合があります。';
-}
-apiKeyEl.addEventListener('input', updateAiButton);
-aiButton.addEventListener('click', async () => {
-  const key = apiKeyEl.value.trim().replace(/^[「『"']+|[」』"']+$/g, '').replace(/\s+/g, '');
-  if (!key || !lastDestination) return;
-  aiButton.disabled = true;
-  aiButton.textContent = '調べています…';
-  aiResultEl.innerHTML = '<p>検索しています…</p>';
-  const prompt = '行きたい場所「' + lastDestination + '」の近くの主な情報を、検索して日本語で説明してください。'
-    + '分かっている近くの場所は次のとおりです: ' + (lastNearbyText || 'まだ取得できていません') + '。'
-    + '場所の概要、最寄り駅、駐車場、営業時間や休み、行くときの注意を、短い箇条書きで示してください。'
-    + '分からないことは「分かりません」と書き、推測で作らないでください。';
-  try {
-    let response;
-    let data = {};
-    for (const model of ['gemini-3.8-flash', 'gemini-3.5-flash-lite']) {
-      response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
-        method:'POST',
-        headers:{ 'Content-Type':'application/json', 'x-goog-api-key':key },
-        body:JSON.stringify({ contents:[{ parts:[{ text:prompt }] }], tools:[{ google_search:{} }] })
-      });
-      data = await response.json().catch(() => ({}));
-      if (response.status !== 404) break;
-    }
-    if (!response.ok) {
-      const detail = data.error?.message || '';
-      const reason = data.error?.details?.map((d) => d.reason).filter(Boolean).join(', ') || data.error?.status || '';
-      let advice = 'キーが正しいか、利用できる状態か確かめてください。';
-      if (response.status === 401 || response.status === 403) advice = 'キーが無効か、キーの制限でこのAPIが許可されていません。Google Cloudのキーの制限で「Generative Language API」が選ばれているか確かめてください。削除したキーは使えません。';
-      else if (response.status === 404) advice = '使うモデルが見つかりませんでした。アプリ側の直しが必要です。';
-      else if (response.status === 429) advice = '利用上限に達しています。少し待つか、利用枠を確かめてください。';
-      throw new Error('HTTP ' + response.status + (reason ? ' / ' + reason : '') + (detail ? ' / ' + detail : '') + '。' + advice);
-    }
-    const candidate = data.candidates?.[0];
-    const text = (candidate?.content?.parts || []).map((part) => part.text || '').join('').trim();
-    if (!text) throw new Error('empty');
-    const sources = (candidate?.groundingMetadata?.groundingChunks || [])
-      .map((chunk) => chunk.web).filter(Boolean)
-      .map((web) => '<li><a href="' + escapeHtml(web.uri) + '" target="_blank" rel="noopener">' + escapeHtml(web.title || web.uri) + '</a></li>').join('');
-    aiResultEl.innerHTML = '<p style="white-space:pre-wrap">' + escapeHtml(text) + '</p>'
-      + (sources ? '<p>出典</p><ol>' + sources + '</ol>' : '')
-      + '<p>AIの説明です。大事なことは出典で確かめてください。</p>';
-  } catch (e) {
-    aiResultEl.innerHTML = '<p class="error">調べられませんでした。</p><p>' + escapeHtml(e.message || '通信できませんでした。') + '</p>';
-  }
-  aiButton.textContent = 'AIで詳しく調べる';
-  updateAiButton();
 });
 
 updateButton();
