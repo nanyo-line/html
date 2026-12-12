@@ -3,43 +3,87 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>現在地</title>
+<title>現在地と経路</title>
 <style>
   * { box-sizing: border-box; }
   body { margin:0; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; background:#f6f7f9; color:#17202a; }
   main { max-width:480px; margin:0 auto; padding:20px 16px 32px; }
   h1 { font-size:20px; margin:4px 0 16px; }
-  button { width:100%; min-height:56px; border:0; border-radius:14px; background:#1769d6; color:#fff; font-size:18px; font-weight:700; padding:14px; }
-  button:disabled { opacity:.55; }
-  .address { margin-top:20px; font-size:28px; line-height:1.35; font-weight:800; overflow-wrap:anywhere; }
+  label { display:block; font-size:15px; font-weight:700; margin-bottom:8px; }
+  input { width:100%; min-height:56px; border:2px solid #b8c2cc; border-radius:14px; padding:14px; font-size:18px; background:#fff; color:#17202a; }
+  .modes { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px; }
+  .mode { min-height:52px; border:2px solid #b8c2cc; border-radius:14px; background:#fff; color:#17202a; font-size:16px; font-weight:700; padding:10px; }
+  .mode[aria-pressed="true"] { border-color:#1769d6; background:#e8f1fd; color:#0f4fa8; }
+  .main-button { width:100%; min-height:56px; margin-top:14px; border:0; border-radius:14px; background:#1769d6; color:#fff; font-size:18px; font-weight:700; padding:14px; }
+  .main-button:disabled { opacity:.45; }
+  .hint { margin-top:8px; color:#5b6774; font-size:13px; }
+  .address { margin-top:20px; font-size:22px; line-height:1.4; font-weight:800; overflow-wrap:anywhere; }
   .meta { margin-top:8px; color:#5b6774; font-size:14px; line-height:1.6; }
-  .map { margin-top:16px; width:100%; height:360px; border:0; border-radius:16px; background:#e8edf2; display:none; }
+  .map { margin-top:16px; width:100%; height:420px; border:0; border-radius:16px; background:#e8edf2; display:none; }
+  .google-link { display:none; margin-top:14px; min-height:52px; border:2px solid #1769d6; border-radius:14px; color:#0f4fa8; font-size:17px; font-weight:700; padding:13px; text-align:center; text-decoration:none; background:#fff; }
   .note { margin-top:14px; color:#5b6774; font-size:12px; line-height:1.6; }
   .error { color:#b3261e; font-weight:700; }
 </style>
 </head>
 <body>
 <main>
-  <h1>現在地</h1>
-  <button id="get" type="button">現在地を表示</button>
+  <h1>現在地と経路</h1>
+
+  <label for="destination">行きたい場所</label>
+  <input id="destination" type="text" placeholder="例：南陽市役所、住所" autocomplete="off">
+
+  <div class="modes" role="group" aria-label="交通手段">
+    <button class="mode" type="button" data-mode="driving" data-dirflg="d" aria-pressed="true">車</button>
+    <button class="mode" type="button" data-mode="transit" data-dirflg="r" aria-pressed="false">公共交通機関</button>
+    <button class="mode" type="button" data-mode="walking" data-dirflg="w" aria-pressed="false">徒歩</button>
+    <button class="mode" type="button" data-mode="bicycling" data-dirflg="b" aria-pressed="false">自転車</button>
+  </div>
+
+  <button id="route" class="main-button" type="button" disabled>経路を表示</button>
+  <div id="hint" class="hint">行きたい場所を入れると、経路を表示できます。</div>
+
   <div id="address" class="address" aria-live="polite"></div>
   <div id="meta" class="meta"></div>
-  <iframe id="map" class="map" title="現在地の地図" loading="lazy"></iframe>
-  <p class="note">住所を表示するため位置を OpenStreetMap に、地図を表示するため位置を Google に送ります。このアプリには保存しません。</p>
+  <iframe id="map" class="map" title="現在地から行きたい場所までの経路" loading="lazy"></iframe>
+  <a id="googleLink" class="google-link" href="#" target="_blank" rel="noopener">Googleマップで開く</a>
+
+  <p class="note">経路を表示するため、現在地と行きたい場所を Google に送ります。住所を表示するため、現在地を OpenStreetMap に送ります。このアプリには保存しません。</p>
 </main>
 <script>
-const button = document.getElementById('get');
+const destinationEl = document.getElementById('destination');
+const routeButton = document.getElementById('route');
+const hintEl = document.getElementById('hint');
 const addressEl = document.getElementById('address');
 const metaEl = document.getElementById('meta');
 const mapEl = document.getElementById('map');
+const googleLinkEl = document.getElementById('googleLink');
+const modeButtons = Array.from(document.querySelectorAll('.mode'));
+let selectedMode = modeButtons[0];
+
+function updateButton() {
+  const hasDestination = destinationEl.value.trim().length > 0;
+  routeButton.disabled = !hasDestination;
+  hintEl.textContent = hasDestination ? '' : '行きたい場所を入れると、経路を表示できます。';
+}
+destinationEl.addEventListener('input', updateButton);
+destinationEl.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !routeButton.disabled) routeButton.click();
+});
+modeButtons.forEach((button) => {
+  button.addEventListener('click', () => {
+    selectedMode = button;
+    modeButtons.forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
+  });
+});
 
 function showError(message) {
   addressEl.textContent = '';
   metaEl.innerHTML = '<span class="error"></span>';
   metaEl.firstChild.textContent = message;
   mapEl.style.display = 'none';
-  button.disabled = false;
-  button.textContent = 'もう一度試す';
+  googleLinkEl.style.display = 'none';
+  routeButton.disabled = false;
+  routeButton.textContent = 'もう一度試す';
 }
 
 async function showAddress(lat, lon) {
@@ -50,13 +94,15 @@ async function showAddress(lat, lon) {
   return data.display_name || '住所が分かりませんでした';
 }
 
-button.addEventListener('click', () => {
+routeButton.addEventListener('click', () => {
+  const destination = destinationEl.value.trim();
+  if (!destination) return;
   if (!navigator.geolocation) {
     showError('この端末では位置情報を使えません。');
     return;
   }
-  button.disabled = true;
-  button.textContent = '取得しています…';
+  routeButton.disabled = true;
+  routeButton.textContent = '取得しています…';
   addressEl.textContent = '';
   metaEl.textContent = '位置情報の許可を求められたら、許可してください。';
   navigator.geolocation.getCurrentPosition(async (position) => {
@@ -64,23 +110,27 @@ button.addEventListener('click', () => {
     const lon = position.coords.longitude;
     const accuracy = Math.round(position.coords.accuracy);
     const time = new Date(position.timestamp).toLocaleTimeString('ja-JP', { hour:'2-digit', minute:'2-digit', second:'2-digit' });
-    mapEl.src = 'https://maps.google.com/maps?q=' + lat + ',' + lon + '&z=16&output=embed';
+    const mode = selectedMode.dataset.mode;
+    const dirflg = selectedMode.dataset.dirflg;
+    mapEl.src = 'https://maps.google.com/maps?saddr=' + lat + ',' + lon + '&daddr=' + encodeURIComponent(destination) + '&dirflg=' + dirflg + '&output=embed';
     mapEl.style.display = 'block';
-    metaEl.textContent = time + ' 取得 ・ 誤差は約 ±' + accuracy + 'm';
+    googleLinkEl.href = 'https://www.google.com/maps/dir/?api=1&origin=' + lat + ',' + lon + '&destination=' + encodeURIComponent(destination) + '&travelmode=' + mode;
+    googleLinkEl.style.display = 'block';
+    metaEl.textContent = '現在地は ' + time + ' 取得 ・ 誤差は約 ±' + accuracy + 'm ・ 交通手段は' + selectedMode.textContent;
     try {
-      addressEl.textContent = await showAddress(lat, lon);
+      addressEl.textContent = '現在地：' + await showAddress(lat, lon);
     } catch (e) {
-      addressEl.textContent = '住所を取得できませんでした';
-      metaEl.textContent += ' ・ 地図のピンは現在地です';
+      addressEl.textContent = '現在地の住所を取得できませんでした';
     }
-    button.disabled = false;
-    button.textContent = 'もう一度取得';
+    routeButton.disabled = false;
+    routeButton.textContent = '経路を表示';
   }, (error) => {
     if (error.code === error.PERMISSION_DENIED) showError('位置情報が許可されていません。ブラウザの設定で許可してから、もう一度試してください。');
     else if (error.code === error.TIMEOUT) showError('位置を取得できませんでした。空が見える場所で、もう一度試してください。');
     else showError('位置を取得できませんでした。もう一度試してください。');
   }, { enableHighAccuracy:true, timeout:15000, maximumAge:0 });
 });
+updateButton();
 </script>
 </body>
 </html>
