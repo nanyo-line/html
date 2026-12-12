@@ -1,0 +1,54 @@
+/* デジタル庁デザインシステム（DADS）の考え方に沿う:
+   本文16px以上・行間1.5以上・コントラスト4.5:1以上・押せる広さ44px以上・色だけで区別しない */
+:root{--blue:#0017c1;--blue-dark:#00118f;--text:#1a1a1c;--muted:#4d4d4f;--border:#76767a;
+--light:#d9d9db;--bg-sub:#f5f5f6;--error:#b5000f;--warn-bg:#fff4e0;--alert-bg:#fdecea;--ok-bg:#e8f5e9}
+*{box-sizing:border-box}
+html{font-size:16px}
+body{margin:0;color:var(--text);background:#fff;line-height:1.6;
+font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Yu Gothic UI","Yu Gothic",Meiryo,sans-serif}
+button,input,select,textarea{font:inherit}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.inner{max-width:1100px;margin:0 auto;padding:16px}
+.app-header{border-bottom:2px solid var(--text)}
+.app-header .inner{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+.app-title{font-size:1.25rem;font-weight:bold;margin:0}
+.app-sub{margin:0;color:var(--muted);font-size:.9rem}
+h1{font-size:1.6rem;margin:8px 0 12px}
+h2{font-size:1.25rem;margin:32px 0 10px;border-left:6px solid var(--blue);padding-left:10px}
+h3{font-size:1.05rem;margin:20px 0 8px}
+.lead{font-size:1.05rem}.note{color:var(--muted);font-size:.95rem}
+label{display:block;margin:12px 0;font-weight:bold}
+label input,label select,label textarea{display:block;width:100%;max-width:480px;margin-top:4px;
+padding:10px;border:2px solid var(--border);border-radius:6px;font-weight:normal;background:#fff}
+label.check input{display:inline;width:auto;margin-right:8px}
+.btn{min-height:44px;padding:10px 20px;border-radius:6px;cursor:pointer;font-weight:bold}
+.btn-main{background:var(--blue);color:#fff;border:2px solid var(--blue)}
+.btn-main:hover{background:var(--blue-dark)}
+.btn-sub{background:#fff;color:var(--text);border:2px solid var(--border)}
+.btn-small{min-height:44px;padding:6px 12px}
+.row{display:flex;gap:12px;align-items:end;flex-wrap:wrap}
+.row label{margin:0}
+.band{background:var(--warn-bg);border:2px solid #8a5a00;border-radius:8px;padding:12px 16px;margin:16px 0}
+.band p{margin:4px 0;font-weight:bold}
+.message{background:var(--ok-bg);border:2px solid #1b5e20;border-radius:8px;padding:12px 16px;margin:16px 0}
+.error-box{background:var(--alert-bg);border:2px solid var(--error);border-radius:8px;padding:12px 16px;margin:16px 0}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.card{border:2px solid var(--light);border-radius:10px;padding:14px;background:#fff}
+.card h3{margin-top:0}
+.card dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0}
+.card dt{font-weight:bold}.card dd{margin:0}
+table{border-collapse:collapse;width:100%;margin:12px 0}
+th,td{border:1px solid var(--border);padding:8px;text-align:left;vertical-align:top}
+th{background:var(--bg-sub)}
+.tag{display:inline-block;border:1px solid var(--border);border-radius:4px;padding:0 8px;font-size:.9rem}
+.tag-alert{background:var(--alert-bg);border-color:var(--error);font-weight:bold}
+.tag-warn{background:var(--warn-bg);font-weight:bold}
+.empty{border:2px dashed var(--border);border-radius:8px;padding:20px;text-align:center;color:var(--muted)}
+.reason-box{border:2px solid var(--border);border-radius:8px;padding:14px;margin:12px 0;background:var(--bg-sub)}
+.print-only{display:none}
+@media print{
+  .app-header,#band,#message,#error,#input-section,#payroll-section,#h-history,#history-list,.no-print{display:none!important}
+  .print-only{display:block;font-weight:bold}
+  body{font-size:12pt}
+  table{font-size:10.5pt}
+}

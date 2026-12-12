@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>勤務時間・時間外・振替休日管理チェッカー</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="app-header">
+  <div class="inner">
+    <div>
+      <p class="app-title">勤務時間・時間外・振替休日管理チェッカー</p>
+      <p class="app-sub">週38時間45分枠・時間外の上限・振替・代休の期限を確認します</p>
+    </div>
+    <div id="user-box" hidden>
+      <span id="user-name"></span>
+      <button type="button" id="logout-btn" class="btn btn-sub">ログアウト</button>
+    </div>
+  </div>
+</header>
+<main class="inner">
+  <section id="login-view">
+    <h1>ログイン</h1>
+    <p class="lead">職員IDと合言葉を入力してください。</p>
+    <div id="login-error" class="error-box" role="alert" hidden></div>
+    <form id="login-form">
+      <label>職員ID<input name="id" autocomplete="username" required></label>
+      <label>合言葉<input name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="btn btn-main">ログイン</button>
+    </form>
+    <p class="note">初期データは架空のサンプルです。サンプルのログインは、職員ID「S001」合言葉「sample001」（一般の職員）、「K001」／「samplek01」（幹部職員）、「P001」／「samplep01」（給与担当）です。</p>
+  </section>
+
+  <div id="app-view" hidden>
+    <div id="band" class="band" role="alert" hidden></div>
+    <div id="message" class="message" role="status" hidden></div>
+    <div id="error" class="error-box" role="alert" hidden></div>
+
+    <section aria-labelledby="h-summary">
+      <h1 id="h-summary">入口</h1>
+      <p id="summary-note" class="note"></p>
+      <div id="summary-cards" class="cards"></div>
+    </section>
+
+    <section aria-labelledby="h-input" id="input-section">
+      <h2 id="h-input">記録の入力</h2>
+      <p class="note">勤務日・時間外・休日出勤（振替・代休）を1件ずつ入力します。時間外は勤務の記録とは別に記録します。</p>
+      <form id="record-form">
+        <input type="hidden" name="id">
+        <label>種類
+          <select name="kind">
+            <option>勤務日</option><option>時間外</option><option>振替・代休</option>
+          </select>
+        </label>
+        <label>日付<input name="date" type="date" required></label>
+        <label>時間（時間）<input name="hours" type="number" min="0" step="1" value="0" required></label>
+        <label>時間（分）<input name="mins" type="number" min="0" max="59" step="1" value="0" required></label>
+        <label data-kind="勤務日">休憩（分）<input name="break_minutes" type="number" min="0" step="1"></label>
+        <label data-kind="勤務日" class="check"><input name="holiday_work" type="checkbox">休日出勤である</label>
+        <label data-kind="振替・代休">振替か代休か
+          <select name="leave_kind"><option>振替</option><option>代休</option></select>
+        </label>
+        <label data-kind="振替・代休">取得の予定日<input name="planned_date" type="date"></label>
+        <label data-kind="振替・代休">取得した日<input name="taken_date" type="date"></label>
+        <label data-kind="振替・代休">取得した時間（分）<input name="taken_minutes" type="number" min="0" step="1" value="0"></label>
+        <label>理由<input name="reason"></label>
+        <div class="row">
+          <button type="submit" class="btn btn-main" id="record-submit">入力する</button>
+          <button type="button" class="btn btn-sub" id="record-cancel-edit" hidden>修正をやめる</button>
+        </div>
+      </form>
+    </section>
+
+    <section aria-labelledby="h-list">
+      <h2 id="h-list">記録の一覧</h2>
+      <div class="row no-print">
+        <label>対象の月<input id="month-filter" type="month"></label>
+        <button type="button" class="btn btn-sub" id="reload-btn">読み直す</button>
+        <button type="button" class="btn btn-sub" id="print-btn">印刷する</button>
+      </div>
+      <p id="print-head" class="print-only"></p>
+      <div id="record-list"></div>
+    </section>
+
+    <section aria-labelledby="h-basis">
+      <h2 id="h-basis">計算の根拠</h2>
+      <div id="basis-box"></div>
+    </section>
+
+    <section aria-labelledby="h-payroll" id="payroll-section" hidden>
+      <h2 id="h-payroll">給与担当の仕事</h2>
+      <h3>給与CSVの出力</h3>
+      <p class="note">承認済みの記録だけを出力します。CSVの列の形は未受領のため、現在は仮の列です。</p>
+      <div class="row">
+        <label>対象の月<input id="csv-month" type="month"></label>
+        <button type="button" class="btn btn-main" id="csv-btn">給与CSVを出力する</button>
+      </div>
+      <h3>職員のCSV一括登録</h3>
+      <p class="note">1行目に「職員ID,名前,所属,立場,合言葉」を書いたCSVを貼り付けてください（列の形は未確定のため仮の形です）。</p>
+      <label>CSV<textarea id="staff-csv" rows="5"></textarea></label>
+      <button type="button" class="btn btn-main" id="import-btn">一括登録する</button>
+      <div id="import-result"></div>
+      <h3>所属の修正</h3>
+      <div id="staff-list"></div>
+      <h3>設定の変更</h3>
+      <p class="note">制度の数値は、根拠の出典と適用日と一緒に変更します。未確定の数値は空欄のままにしてください。変更すると、過去の集計と期限を計算し直して履歴に残します。</p>
+      <form id="settings-form"><div id="settings-fields"></div>
+        <button type="submit" class="btn btn-main">設定を変更する</button>
+      </form>
+    </section>
+
+    <section aria-labelledby="h-history">
+      <h2 id="h-history">変更の履歴</h2>
+      <div id="history-list"></div>
+    </section>
+  </div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
