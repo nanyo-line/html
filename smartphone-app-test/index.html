@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>現在地</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; background:#f6f7f9; color:#17202a; }
+  main { max-width:480px; margin:0 auto; padding:20px 16px 32px; }
+  h1 { font-size:20px; margin:4px 0 16px; }
+  button { width:100%; min-height:56px; border:0; border-radius:14px; background:#1769d6; color:#fff; font-size:18px; font-weight:700; padding:14px; }
+  button:disabled { opacity:.55; }
+  .address { margin-top:20px; font-size:28px; line-height:1.35; font-weight:800; overflow-wrap:anywhere; }
+  .meta { margin-top:8px; color:#5b6774; font-size:14px; line-height:1.6; }
+  .map { margin-top:16px; width:100%; height:360px; border:0; border-radius:16px; background:#e8edf2; display:none; }
+  .note { margin-top:14px; color:#5b6774; font-size:12px; line-height:1.6; }
+  .error { color:#b3261e; font-weight:700; }
+</style>
+</head>
+<body>
+<main>
+  <h1>現在地</h1>
+  <button id="get" type="button">現在地を表示</button>
+  <div id="address" class="address" aria-live="polite"></div>
+  <div id="meta" class="meta"></div>
+  <iframe id="map" class="map" title="現在地の地図" loading="lazy"></iframe>
+  <p class="note">住所を表示するため位置を OpenStreetMap に、地図を表示するため位置を Google に送ります。このアプリには保存しません。</p>
+</main>
+<script>
+const button = document.getElementById('get');
+const addressEl = document.getElementById('address');
+const metaEl = document.getElementById('meta');
+const mapEl = document.getElementById('map');
+
+function showError(message) {
+  addressEl.textContent = '';
+  metaEl.innerHTML = '<span class="error"></span>';
+  metaEl.firstChild.textContent = message;
+  mapEl.style.display = 'none';
+  button.disabled = false;
+  button.textContent = 'もう一度試す';
+}
+
+async function showAddress(lat, lon) {
+  const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=' + encodeURIComponent(lat) + '&lon=' + encodeURIComponent(lon) + '&accept-language=ja';
+  const response = await fetch(url, { headers: { 'Accept': 'application/json' } });
+  if (!response.ok) throw new Error('address');
+  const data = await response.json();
+  return data.display_name || '住所が分かりませんでした';
+}
+
+button.addEventListener('click', () => {
+  if (!navigator.geolocation) {
+    showError('この端末では位置情報を使えません。');
+    return;
+  }
+  button.disabled = true;
+  button.textContent = '取得しています…';
+  addressEl.textContent = '';
+  metaEl.textContent = '位置情報の許可を求められたら、許可してください。';
+  navigator.geolocation.getCurrentPosition(async (position) => {
+    const lat = position.coords.latitude;
+    const lon = position.coords.longitude;
+    const accuracy = Math.round(position.coords.accuracy);
+    const time = new Date(position.timestamp).toLocaleTimeString('ja-JP', { hour:'2-digit', minute:'2-digit', second:'2-digit' });
+    mapEl.src = 'https://maps.google.com/maps?q=' + lat + ',' + lon + '&z=16&output=embed';
+    mapEl.style.display = 'block';
+    metaEl.textContent = time + ' 取得 ・ 誤差は約 ±' + accuracy + 'm';
+    try {
+      addressEl.textContent = await showAddress(lat, lon);
+    } catch (e) {
+      addressEl.textContent = '住所を取得できませんでした';
+      metaEl.textContent += ' ・ 地図のピンは現在地です';
+    }
+    button.disabled = false;
+    button.textContent = 'もう一度取得';
+  }, (error) => {
+    if (error.code === error.PERMISSION_DENIED) showError('位置情報が許可されていません。ブラウザの設定で許可してから、もう一度試してください。');
+    else if (error.code === error.TIMEOUT) showError('位置を取得できませんでした。空が見える場所で、もう一度試してください。');
+    else showError('位置を取得できませんでした。もう一度試してください。');
+  }, { enableHighAccuracy:true, timeout:15000, maximumAge:0 });
+});
+</script>
+</body>
+</html>
