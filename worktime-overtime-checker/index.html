@@ -11,32 +11,36 @@
   <div class="inner">
     <div>
       <p class="app-title">勤務時間・時間外・振替休日管理チェッカー</p>
-      <p class="app-sub">週38時間45分枠・時間外の上限・振替・代休の期限を確認します</p>
     </div>
     <div id="user-box" hidden>
       <span id="user-name"></span>
+      <span id="trial-switch" class="trial-switch" hidden></span>
       <button type="button" id="logout-btn" class="btn btn-sub">ログアウト</button>
     </div>
   </div>
 </header>
 <main class="inner">
+  <div id="trial-banner" class="trial-banner" role="status" hidden></div>
   <section id="login-view">
     <h1>ログイン</h1>
-    <p class="lead">職員IDと合言葉を入力してください。</p>
     <div id="login-error" class="error-box" role="alert" hidden></div>
+    <div id="trial-login-box" class="trial-box" hidden>
+      <h2>まず、立場を選んでください（試用中）</h2>
+      <p><strong>実在の職員の記録は入れないでください。</strong></p>
+      <div id="trial-login-buttons" class="row"></div>
+    </div>
+    <details class="more" id="login-details"><summary>職員IDと合言葉でログインする（実運用）</summary>
     <form id="login-form">
       <label>職員ID<input name="id" autocomplete="username" required></label>
       <label>合言葉<input name="password" type="password" autocomplete="current-password" required></label>
       <button type="submit" class="btn btn-main">ログイン</button>
-    </form>
-    <details class="note" id="sample-note" hidden><summary>試用中の方へ（サンプルのログイン）</summary>
-    <p>初期データは架空のサンプルです。サンプルのログインは、職員ID「S001」合言葉「sample001」（一般の職員）、「K001」／「samplek01」（幹部職員）、「P001」／「samplep01」（給与担当）です。<strong>実運用では、サンプル職員を削除し、この表示を消してください</strong>（手順はマニュアルに書いてあります）。合言葉を忘れたときは、給与担当へ相談してください。給与担当が仮の合言葉へ初期化し、ログイン後に本人が新しい合言葉に変えます。この注記は、サンプル職員が有効な間だけ表示されます。給与担当がサンプル職員を無効にすると、自動で消えます。</p></details>
+    </form></details>
     <p class="note">合言葉を忘れたときは、給与担当へ相談してください。</p>
   </section>
 
   <section id="password-view" hidden>
     <h1>合言葉の変更</h1>
-    <p class="lead">仮の合言葉でログインしています。新しい合言葉を設定してから使ってください。</p>
+    <p class="lead">新しい合言葉を設定してください。</p>
     <div id="password-error" class="error-box" role="alert" hidden></div>
     <form id="password-form">
       <label>今の合言葉（仮の合言葉）<input name="current_password" type="password" autocomplete="current-password" required></label>
@@ -47,88 +51,174 @@
   </section>
 
   <div id="app-view" hidden>
-    <nav class="toc no-print" aria-label="目次">
-      <a href="#h-summary">入口</a><a href="#input-section">記録の入力</a><a href="#list-section">記録の一覧</a><a href="#orderbook-section">時間外勤務命令簿</a><a href="#leavebook-section">振替等命令確認簿</a><a href="#basis-section">計算の根拠</a><a href="#payroll-section" id="toc-payroll" hidden>給与担当の仕事</a><a href="#history-section">変更の履歴</a><a href="#password-section">合言葉の変更</a>
+    <nav class="toc no-print" aria-label="画面の切り替え">
+      <a href="#summary-section" data-view-link="summary-section">入口</a>
+      <a href="#input-section" data-view-link="input-section">記録の入力</a>
+      <a href="#list-section" data-view-link="list-section">記録の一覧</a>
+      <a href="#approval-section" data-view-link="approval-section">承認<span id="nav-approval-count" class="nav-count" hidden></span></a>
+      <a href="#orderbook-section" data-view-link="orderbook-section">命令簿</a>
+      <a href="#leavebook-section" data-view-link="leavebook-section">確認簿</a>
+      <span class="toc-sep" aria-hidden="true"></span>
+      <a href="#logic-section" data-view-link="logic-section" class="toc-sub">割増ロジックの確認</a>
+      <a href="#basis-section" data-view-link="basis-section" class="toc-sub">計算の根拠</a>
+      <a href="#payroll-section" data-view-link="payroll-section" class="toc-sub" id="toc-payroll" hidden>給与担当の仕事</a>
+      <a href="#history-section" data-view-link="history-section" class="toc-sub">変更の履歴</a>
+      <a href="#password-section" data-view-link="password-section" class="toc-sub">合言葉の変更</a>
     </nav>
     <div id="band" class="band" role="alert" hidden></div>
     <div id="message" class="message" role="status" hidden></div>
     <div id="error" class="error-box" role="alert" hidden></div>
 
-    <section aria-labelledby="h-summary">
+    <section aria-labelledby="h-summary" id="summary-section" data-view>
       <h1 id="h-summary">入口</h1>
+      <div id="next-action" class="next-action"></div>
       <p id="summary-note" class="note"></p>
+      <h2 class="summary-subhead">いまの数字</h2>
       <div id="summary-cards" class="cards"></div>
     </section>
 
-    <section aria-labelledby="h-input" id="input-section">
-      <h2 id="h-input">記録の入力</h2>
-      <p class="note">勤務日・時間外・休日出勤（振替・代休）を1件ずつ入力します。開始時間と終了時間を入れ、その間に取った休憩を引いて、実際の時間を自動で計算します。時間の手入力はありません。割増の区分は、22時と翌5時の境目で分けて、その場で内訳を示します。</p>
-      <form id="record-form">
-        <input type="hidden" name="id">
-        <label>種類
-          <select name="kind">
-            <option>勤務日</option><option>時間外</option><option>振替・代休</option>
-          </select>
-        </label>
-        <label>日付（年-月-日）<input name="date" inputmode="numeric" placeholder="例: 2026-12-12" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" required></label>
-        <label>区分
-          <select name="day_type"><option>勤務日</option><option>週休日</option><option>休日</option></select>
-        </label>
-        <label>従事事務の内容<input name="reason"></label>
-        <fieldset class="reason-box">
-          <legend id="actual-legend">実際に働いた時間</legend>
-          <label>開始時間<input name="start_time" type="time" required></label>
-          <label>終了時間<input name="end_time" type="time" required></label>
-          <label class="check"><input name="end_next_day" type="checkbox">終了は翌日（日をまたぐ）</label>
-          <label>休憩の開始<input name="break_start" type="time"></label>
-          <label>休憩の終了<input name="break_end" type="time"></label>
-          <label class="check"><input name="break_end_next_day" type="checkbox">休憩の終了は翌日</label>
-          <label data-kind="勤務日">休憩の長さ（分）（時刻が分からない場合だけ。時刻を入れた場合は空欄）<input name="break_length" type="number" min="0" step="1"></label>
-          <label>休憩の内容<input name="break_note" placeholder="例: 昼食"></label>
-          <p class="note" id="actual-note" role="status">開始時間と終了時間を入れると、実際の時間（終了−開始−休憩）と、割増区分の内訳がここに出ます。</p>
-        </fieldset>
-        <label data-kind="勤務日" class="check"><input name="holiday_work" type="checkbox">休日出勤である</label>
-        <fieldset class="reason-box" data-kind="時間外 振替・代休">
-          <legend>勤務命令（帳票の記録）</legend>
-          <p class="note">命令の時間と実際の時間が違う場合は、実際の時間で計算し、違いを一覧と帳票に示します。命令が変わった場合は、変更の欄に入力してください。</p>
-          <label>命令者<input name="commander"></label>
-          <label>勤務命令 開始<input name="order_start" type="time"></label>
-          <label>勤務命令 終了<input name="order_end" type="time"></label>
-          <label class="check"><input name="order_end_next_day" type="checkbox">勤務命令の終了は翌日</label>
-          <label>勤務命令の変更 開始<input name="change_start" type="time"></label>
-          <label>勤務命令の変更 終了<input name="change_end" type="time"></label>
-          <label class="check"><input name="change_end_next_day" type="checkbox">勤務命令の変更の終了は翌日</label>
-          <p class="note" id="order-diff-note" role="status"></p>
-        </fieldset>
-        <label data-kind="振替・代休">振替か代休か
-          <select name="leave_kind"><option>振替</option><option>代休</option></select>
-        </label>
-        <label data-kind="振替・代休">取得の予定日（年-月-日）<input name="planned_date" inputmode="numeric" placeholder="例: 2026-12-20" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"></label>
-        <fieldset class="reason-box" data-kind="振替・代休">
-          <legend>取得した振替・代休</legend>
-          <label>取得した日（年-月-日）<input name="taken_date" inputmode="numeric" placeholder="例: 2026-12-20" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"></label>
-          <label>取得した時間 開始<input name="taken_start" type="time"></label>
-          <label>取得した時間 終了<input name="taken_end" type="time"></label>
-          <label class="check"><input name="taken_end_next_day" type="checkbox">取得した時間の終了は翌日</label>
-          <label>取得した時間の中の休憩（分）<input name="taken_break_minutes" type="number" min="0" step="1" value="0"></label>
-          <p class="note" id="taken-note" role="status"></p>
-        </fieldset>
-        <label class="check"><input name="worker_confirmed" type="checkbox">従事者として確認した（起票・従事者確認の印）</label>
-        <fieldset class="reason-box" data-kind="時間外">
-          <legend>振替・代休の指定</legend>
-          <label>指定日（年-月-日）<input name="sub_date" inputmode="numeric" placeholder="例: 2026-12-20" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"></label>
-          <label>指定 開始<input name="sub_start" type="time"></label>
-          <label>指定 終了<input name="sub_end" type="time"></label>
-          <label class="check"><input name="sub_end_next_day" type="checkbox">指定の終了は翌日</label>
-        </fieldset>
-        <div class="row">
-          <button type="submit" class="btn btn-main" id="record-submit">入力する</button>
-          <button type="button" class="btn btn-sub" id="record-cancel-edit" hidden>修正をやめる</button>
-        </div>
-      </form>
+    <section aria-labelledby="h-logic" id="logic-section" data-view>
+      <h2 id="h-logic">割増ロジックの確認</h2>
+      <div id="logic-box"></div>
     </section>
 
-    <section aria-labelledby="h-list" id="list-section">
+    <section aria-labelledby="h-input" id="input-section" data-view>
+      <h2 id="h-input">記録の入力</h2>
+      <form id="record-form" novalidate>
+        <input type="hidden" name="id">
+        <ol class="step-progress" aria-label="入力の手順">
+          <li><button type="button" data-step-go="1"><span class="step-num">1</span>何の記録か</button></li>
+          <li><button type="button" data-step-go="2"><span class="step-num">2</span>働いた時間</button></li>
+          <li><button type="button" data-step-go="3"><span class="step-num">3</span>確認する</button></li>
+        </ol>
+        <div id="step-error" class="error-box" role="alert" hidden></div>
+
+        <div class="step-panel" data-step-panel="1">
+          <h3 class="step-head"><span class="step-num">1</span>何の記録ですか</h3>
+          <fieldset class="kind-box">
+            <legend>記録の種類を選んでください</legend>
+            <div class="kind-cards">
+              <label class="kind-card"><input type="radio" name="kind" value="勤務日" checked><span>勤務日</span><small>通常の勤務</small></label>
+              <label class="kind-card"><input type="radio" name="kind" value="時間外"><span>時間外</span><small>勤務時間の外の仕事</small></label>
+              <label class="kind-card"><input type="radio" name="kind" value="振替・代休"><span>振替・代休</span><small>休日に出勤した記録</small></label>
+            </div>
+          </fieldset>
+          <div class="step-grid">
+            <label>日付（年-月-日）<input name="date" inputmode="numeric" placeholder="例: 2026-12-12" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" required></label>
+            <label>その日の区分
+              <select name="day_type"><option>勤務日</option><option>週休日</option><option>休日</option></select>
+              <span class="field-hint" id="day-type-hint">日付を入れると自動で選びます。祝日などは直してください。</span>
+            </label>
+            <label>従事事務の内容（何をしたか）<span class="tag tag-warn" data-kind="時間外 振替・代休">必須</span><input name="reason" placeholder="例: 提出物の作成、窓口対応"></label>
+            <label data-kind="時間外 振替・代休">時間外・休日出勤の目的（なぜ必要か）<span class="tag tag-warn">必須</span><input name="purpose" placeholder="例: 期限のある提出物のため、窓口の混雑対応のため"></label>
+          </div>
+          <p class="actual-result" id="date-note" role="status">日付を入れると、曜日とその日の記録がここに出ます。</p>
+          <div class="step-nav">
+            <button type="button" class="btn btn-main btn-big" id="step-next">次へ：働いた時間を入れる</button>
+            <button type="button" class="btn btn-sub" data-cancel-edit hidden>修正をやめる</button>
+          </div>
+        </div>
+
+        <div class="step-panel" data-step-panel="2" hidden>
+          <h3 class="step-head"><span class="step-num">2</span>いつ働きましたか</h3>
+          <fieldset class="reason-box time-box">
+            <legend id="actual-legend">実際に働いた時間</legend>
+            <label>開始時間<input name="start_time" type="time" required></label>
+            <label>終了時間<input name="end_time" type="time" required></label>
+            <div class="conditional" id="end-next-day-box" hidden>
+              <label class="check"><input name="end_next_day" type="checkbox">終了は翌日です（日をまたぎます）</label>
+              <label>翌日の区分
+                <select name="next_day_type">
+                  <option value="">開始日と同じ</option><option>勤務日</option><option>週休日</option><option>休日</option>
+                </select>
+              </label>
+            </div>
+            <p class="actual-result" id="break-required-note" role="status">開始時間と終了時間を入れると、取るべき休憩時間がここに出ます。</p>
+            <button type="button" class="btn btn-sub" id="break-fill-btn" hidden>必要な休憩を欄に入れる</button>
+            <label>休憩の開始（休憩が無ければ空欄）<input name="break_start" type="time"></label>
+            <label>休憩の終了<input name="break_end" type="time"></label>
+            <div class="conditional" id="break-next-day-box" hidden>
+              <label class="check"><input name="break_end_next_day" type="checkbox">休憩の終了は翌日です</label>
+            </div>
+            <details class="more"><summary>休憩が2回ある場合（2回目の休憩）</summary>
+            <label>2回目の休憩の開始<input name="break2_start" type="time"></label>
+            <label>2回目の休憩の終了<input name="break2_end" type="time"></label>
+            <label class="check"><input name="break2_end_next_day" type="checkbox">2回目の休憩の終了は翌日です</label>
+            </details>
+            <fieldset class="kind-box" id="treatment-box">
+              <legend>この時間は、通常の時間外ですか、振替ですか</legend>
+              <div class="kind-cards">
+                <label class="kind-card"><input type="radio" name="treatment" value="通常の時間外" checked><span>通常の時間外</span><small>割増の計算に入ります</small></label>
+                <label class="kind-card"><input type="radio" name="treatment" value="振替"><span>振替</span><small>代わりに休む日を選びます</small></label>
+              </div>
+              <div id="rest-day-box" hidden>
+                <p class="note">振替は、勤務を命じる側が休日に働くことと代わりに休む日をあわせて命じ、本人は確認します。</p>
+                <label>代わりに休む日（年-月-日）<span class="tag tag-warn">必須</span><input name="planned_date" inputmode="numeric" placeholder="例: 2026-12-20" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"></label>
+                <label>休む時間 開始<input name="sub_start" type="time"></label>
+                <label>休む時間 終了<input name="sub_end" type="time"></label>
+                <label class="check"><input name="sub_end_next_day" type="checkbox">休む時間の終了は翌日です</label>
+                <label>命令者（振替を命じた人）<span class="tag tag-warn">必須</span><input name="commander" placeholder="例: 架空 課長"></label>
+              </div>
+            </fieldset>
+            <p class="actual-result" id="actual-note" role="status">開始時間と終了時間を入れると、実際の時間と割増区分がここに出ます。</p>
+            <p class="actual-result" id="projection-note" role="status"></p>
+          </fieldset>
+          <div class="step-nav">
+            <button type="button" class="btn btn-sub" data-step-back="1">戻る</button>
+            <button type="button" class="btn btn-main btn-big" id="step-next-2">次へ：確認する</button>
+            <button type="button" class="btn btn-sub" data-cancel-edit hidden>修正をやめる</button>
+          </div>
+        </div>
+
+        <div class="step-panel" data-step-panel="3" hidden>
+          <h3 class="step-head"><span class="step-num">3</span>確認して、ロジック確認へ</h3>
+          <div id="step-summary" class="step-summary" role="status"></div>
+          <h4>任意の記入（無ければそのまま進めます）</h4>
+          <div class="step-grid">
+            <label>備考（自由記入）<input name="remarks" placeholder="例: 関係課と調整済み、翌日に引継ぎ"></label>
+            <label>休憩の内容<input name="break_note" placeholder="例: 昼食"></label>
+            <label data-kind="勤務日">休憩の長さ（分）（時刻が分からない場合）<input name="break_length" type="number" min="0" step="1"></label>
+            <label data-kind="勤務日" class="check"><input name="holiday_work" type="checkbox">休日出勤である</label>
+            <label data-kind="振替・代休">振替か代休か
+              <select name="leave_kind"><option>振替</option><option>代休</option></select>
+            </label>
+          </div>
+          <details class="more" data-kind="時間外 振替・代休"><summary>勤務命令を入れる（任意・帳票の記録）</summary>
+          <fieldset class="reason-box">
+            <legend>勤務命令（帳票の記録）</legend>
+            <p class="note">命令者は手順2の振替の欄で入れます。通常の勤務命令だけの場合は、ここでは入れません。</p>
+            <label>勤務命令 開始<input name="order_start" type="time"></label>
+            <label>勤務命令 終了<input name="order_end" type="time"></label>
+            <label class="check"><input name="order_end_next_day" type="checkbox">勤務命令の終了は翌日</label>
+            <label>勤務命令の変更 開始<input name="change_start" type="time"></label>
+            <label>勤務命令の変更 終了<input name="change_end" type="time"></label>
+            <label class="check"><input name="change_end_next_day" type="checkbox">勤務命令の変更の終了は翌日</label>
+            <p class="note" id="order-diff-note" role="status"></p>
+          </fieldset></details>
+          <details class="more" data-kind="振替・代休"><summary>取得した振替・代休を入れる（取得した後）</summary>
+          <fieldset class="reason-box">
+            <legend>取得した振替・代休</legend>
+            <label>取得した日（年-月-日）<input name="taken_date" inputmode="numeric" placeholder="例: 2026-12-20" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"></label>
+            <label>取得した時間 開始<input name="taken_start" type="time"></label>
+            <label>取得した時間 終了<input name="taken_end" type="time"></label>
+            <label class="check"><input name="taken_end_next_day" type="checkbox">取得した時間の終了は翌日</label>
+            <label>取得した時間の中の休憩（分）<input name="taken_break_minutes" type="number" min="0" step="1" value="0"></label>
+            <p class="note" id="taken-note" role="status"></p>
+          </fieldset></details>
+          <label class="check"><input name="worker_confirmed" type="checkbox">従事者として確認した</label>
+          <div class="step-nav">
+            <button type="button" class="btn btn-sub" data-step-back="2">戻る</button>
+            <button type="submit" class="btn btn-main btn-big" id="record-submit">ロジックを確認する</button>
+            <button type="button" class="btn btn-sub" data-cancel-edit hidden>修正をやめる</button>
+          </div>
+        </div>
+      </form>
+      <div id="confirm-panel" class="premium-box" hidden></div>
+      <div id="premium-result" class="premium-box" role="status" hidden></div>
+    </section>
+
+
+    <section aria-labelledby="h-list" id="list-section" data-view>
       <h2 id="h-list">記録の一覧</h2>
       <div class="row no-print">
         <label>対象の月（年-月）<input id="month-filter" inputmode="numeric" placeholder="例: 2026-12" pattern="[0-9]{4}-[0-9]{2}"></label>
@@ -139,60 +229,93 @@
       <div id="record-list"></div>
     </section>
 
-    <section aria-labelledby="h-orderbook" id="orderbook-section">
+    <section aria-labelledby="h-approval" id="approval-section" data-view>
+      <h2 id="h-approval">承認</h2>
+      <p class="note">順番は <strong>係長 → 課長補佐 → 主務課長 → 給与審査</strong>。あなたの番だけにボタンが出ます。差し戻すときは理由を書きます。本人へ伝わります。</p>
+      <div id="approval-list"></div>
+      <details class="more"><summary>不在代理の期間登録（不在のときだけ）</summary>
+      <h3>不在代理の期間登録</h3>
+      <form id="proxy-form">
+        <div class="row">
+          <label>不在者<select name="absent_id" id="proxy-absent"></select></label>
+          <label>代理の人<select name="proxy_id" id="proxy-proxy"></select></label>
+          <label>開始日（年-月-日）<input name="from" inputmode="numeric" placeholder="例: 2026-12-12" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" required></label>
+          <label>終了日（年-月-日）<input name="to" inputmode="numeric" placeholder="例: 2026-12-16" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" required></label>
+          <label>理由<input name="reason" placeholder="例: 出張のため"></label>
+          <button type="submit" class="btn btn-sub">不在代理を登録する</button>
+        </div>
+      </form>
+      <div id="proxy-list"></div>
+      </details>
+    </section>
+
+    <section aria-labelledby="h-orderbook" id="orderbook-section" data-view>
       <h2 id="h-orderbook">時間外勤務命令簿</h2>
-      <p class="note">職員1人・月1枚の帳票の形です。区分と累計（休日勤務を含めない。週休日の分は含める）、週38時間45分超の割増は、時間外勤務命令簿の様式の決まりで計算します。</p>
       <div class="row no-print">
         <label>職員<select id="book-staff"></select></label>
         <label>対象の月（年-月）<input id="book-month" inputmode="numeric" placeholder="例: 2026-12" pattern="[0-9]{4}-[0-9]{2}"></label>
         <button type="button" class="btn btn-sub" id="book-reload">帳票を表示する</button>
         <button type="button" class="btn btn-sub" id="orderbook-print">命令簿を印刷する</button>
+        <button type="button" class="btn btn-main" id="orderbook-pdf">命令簿をPDFで出す（送付用）</button>
       </div>
       <div id="orderbook"></div>
     </section>
 
-    <section aria-labelledby="h-leavebook" id="leavebook-section">
+    <section aria-labelledby="h-leavebook" id="leavebook-section" data-view>
       <h2 id="h-leavebook">振替等命令確認簿</h2>
-      <p class="note">勤務と振替の累計、差引時間数、未消化分の繰り越しが見えます。</p>
       <div class="row no-print">
         <button type="button" class="btn btn-sub" id="leavebook-print">確認簿を印刷する</button>
+        <button type="button" class="btn btn-main" id="leavebook-pdf">確認簿をPDFで出す（送付用）</button>
       </div>
       <div id="leavebook"></div>
     </section>
 
-    <section aria-labelledby="h-basis" id="basis-section">
+    <section aria-labelledby="h-basis" id="basis-section" data-view>
       <h2 id="h-basis">計算の根拠</h2>
       <div id="basis-box"></div>
     </section>
 
-    <section aria-labelledby="h-payroll" id="payroll-section" hidden>
+    <section aria-labelledby="h-payroll" id="payroll-section" data-view hidden>
       <h2 id="h-payroll">給与担当の仕事</h2>
+      <nav class="sub-tabs" aria-label="給与担当の仕事の切り替え">
+        <button type="button" class="btn btn-sub" data-payroll-tab="payroll-csv">給与CSV</button>
+        <button type="button" class="btn btn-sub" data-payroll-tab="payroll-staff">職員</button>
+        <button type="button" class="btn btn-sub" data-payroll-tab="payroll-settings">設定</button>
+      </nav>
+      <div id="payroll-csv" data-payroll-job>
       <h3>給与CSVの出力</h3>
-      <p class="note">承認済みの記録だけを出力します。CSVの列の形は未受領のため、現在は仮の列です。</p>
+      <p class="note">承認が終わった記録だけを出します。未承認が残る月は出ません。列は仮の形です（未確定）。</p>
       <div class="row">
         <label>対象の月（年-月）<input id="csv-month" inputmode="numeric" placeholder="例: 2026-12" pattern="[0-9]{4}-[0-9]{2}"></label>
+        <button type="button" class="btn btn-sub" id="csv-precheck-btn">出す前に確かめる</button>
         <button type="button" class="btn btn-main" id="csv-btn">給与CSVを出力する</button>
       </div>
+      <div id="csv-precheck" role="status"></div>
+      </div>
+      <div id="payroll-staff" data-payroll-job hidden>
       <h3>職員のCSV一括登録</h3>
-      <p class="note">1行目に「職員ID,名前,所属,立場,合言葉」を書いたCSVを貼り付けてください（列の形は未確定のため仮の形です）。<strong>合言葉がそのまま書かれたCSVは、登録後に削除し、共有の場所に置かないでください。</strong></p>
+      <p class="note">1行目は「職員ID,名前,所属,立場,合言葉」（仮の形）。<strong>合言葉入りのCSVは登録後に削除してください。</strong></p>
       <label>CSV<textarea id="staff-csv" rows="5"></textarea></label>
       <button type="button" class="btn btn-main" id="import-btn">一括登録する</button>
       <div id="import-result"></div>
       <h3>所属・職・支出費目の修正、合言葉の初期化、無効化</h3>
-      <p class="note">合言葉を忘れた職員は「合言葉を初期化する」で仮の合言葉を発行します。仮の合言葉は1回だけ表示されます。本人に渡し、次回ログインで本人が新しい合言葉に変えます。サンプル職員は「無効にする」で消えます（ログイン画面の試用注記も自動で消えます）。</p>
       <div id="staff-action-result"></div>
+      <label>職員を絞る（名前・所属）<input id="staff-filter" placeholder="例: 架空"></label>
       <div id="staff-list"></div>
+      </div>
+      <div id="payroll-settings" data-payroll-job hidden>
       <h3>設定の変更</h3>
-      <p class="note">制度の数値は、根拠の出典と適用日と一緒に変更します。未確定の数値は空欄のままにしてください。変更すると、過去の集計と期限を計算し直して履歴に残します。</p>
+      <p class="note">出典と適用日を入れて変更します。未確定は空欄のままにしてください。</p>
+      <label>設定を絞る（言葉）<input id="settings-filter" placeholder="例: 深夜、割増、上限"></label>
       <form id="settings-form"><div id="settings-fields"></div>
         <div id="settings-preview"></div>
         <button type="submit" class="btn btn-main" id="settings-submit">影響を確かめてから変更する</button>
       </form>
+      </div>
     </section>
 
-    <section aria-labelledby="h-password" id="password-section">
+    <section aria-labelledby="h-password" id="password-section" data-view>
       <h2 id="h-password">合言葉の変更</h2>
-      <p class="note">合言葉を忘れたときは、給与担当へ相談してください。給与担当が仮の合言葉へ初期化し、次回ログインで本人が新しい合言葉に変えます。初期化したことは履歴に残ります。</p>
       <form id="password-form2">
         <label>今の合言葉<input name="current_password" type="password" autocomplete="current-password" required></label>
         <label>新しい合言葉（8文字以上）<input name="new_password" type="password" autocomplete="new-password" required></label>
@@ -201,7 +324,7 @@
       </form>
     </section>
 
-    <section aria-labelledby="h-history" id="history-section">
+    <section aria-labelledby="h-history" id="history-section" data-view>
       <h2 id="h-history">変更の履歴</h2>
       <label class="no-print">履歴を絞る（名前・言葉）<input id="history-filter" placeholder="例: 承認"></label>
       <div id="history-list"></div>

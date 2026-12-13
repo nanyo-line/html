@@ -12,11 +12,11 @@ button,input,select,textarea{font:inherit}
 .app-header{border-bottom:2px solid var(--text)}
 .app-header .inner{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
 .app-title{font-size:1.25rem;font-weight:bold;margin:0}
-.app-sub{margin:0;color:var(--muted);font-size:.9rem}
+.app-sub{margin:0;color:var(--muted);font-size:16px}
 h1{font-size:1.6rem;margin:8px 0 12px}
 h2{font-size:1.25rem;margin:32px 0 10px;border-left:6px solid var(--blue);padding-left:10px}
-h3{font-size:1.05rem;margin:20px 0 8px}
-.lead{font-size:1.05rem}.note{color:var(--muted);font-size:.95rem}
+h3{font-size:18px;margin:20px 0 8px}
+.lead{font-size:17px}.note{color:var(--muted);font-size:16px}
 label{display:block;margin:12px 0;font-weight:bold}
 label input,label select,label textarea{display:block;width:100%;max-width:480px;margin-top:4px;
 padding:10px;border:2px solid var(--border);border-radius:6px;font-weight:normal;background:#fff}
@@ -40,7 +40,7 @@ label.check input{display:inline;width:auto;margin-right:8px}
 table{border-collapse:collapse;width:100%;margin:12px 0}
 th,td{border:1px solid var(--border);padding:8px;text-align:left;vertical-align:top}
 th{background:var(--bg-sub)}
-.tag{display:inline-block;border:1px solid var(--border);border-radius:4px;padding:0 8px;font-size:.9rem}
+.tag{display:inline-block;border:1px solid var(--border);border-radius:4px;padding:2px 8px;font-size:16px}
 .tag-alert{background:var(--alert-bg);border-color:var(--error);font-weight:bold}
 .tag-warn{background:var(--warn-bg);font-weight:bold}
 .empty{border:2px dashed var(--border);border-radius:8px;padding:20px;text-align:center;color:var(--muted)}
@@ -54,7 +54,7 @@ th{background:var(--bg-sub)}
 }
 
 .ledger-wrap{overflow-x:auto}
-table.ledger{font-size:.92rem;white-space:nowrap}
+table.ledger{font-size:16px;white-space:nowrap}
 table.ledger th,table.ledger td{padding:6px}
 .ledger-head h3{text-align:center}
 @media print{
@@ -76,13 +76,13 @@ padding:10px 0;display:flex;gap:14px;flex-wrap:wrap;z-index:5}
 .card .sub{color:var(--muted)}
 .card.self{border-color:var(--blue);background:var(--bg-sub)}
 .stamp-btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
-.progress{font-size:.9rem;color:var(--muted)}
+.progress{font-size:16px;color:var(--muted)}
 table.ledger th:first-child,table.ledger td:first-child{position:sticky;left:0;background:#fff}
 table.ledger th:first-child{background:var(--bg-sub)}
 @media (max-width:700px){
   .inner{padding:10px}
   .cards{grid-template-columns:1fr}
-  table{font-size:.92rem}
+  table{font-size:16px}
   th,td{padding:6px}
   .row{gap:8px}
   .btn{padding:10px 14px}
@@ -99,7 +99,7 @@ table.ledger th:first-child{background:var(--bg-sub)}
 }
 
 /* 仕上げ（2026-12-12）: 命令簿を通常幅に収める、狭い画面、印刷 */
-table.ledger{font-size:.88rem;white-space:normal}
+table.ledger{font-size:16px;white-space:normal}
 table.ledger th,table.ledger td{padding:5px 4px;overflow-wrap:anywhere}
 table.ledger .col-num{text-align:right;white-space:nowrap;width:52px}
 table.ledger .col-date{white-space:nowrap;width:96px}
@@ -137,4 +137,278 @@ table.ledger .col-stamp{min-width:118px}
   table.ledger th,table.ledger td{padding:3px}
   .ledger-wrap{overflow:visible}
   a{color:inherit;text-decoration:none}
+}
+
+/* 試用・検証モードと割増確認（2026-12-12、佐野さんの指摘） */
+.trial-banner{background:var(--warn-bg);border:2px solid #8a5a00;border-radius:8px;
+padding:10px 14px;margin:12px 0;font-weight:bold}
+.trial-box{border:2px solid #8a5a00;border-radius:8px;padding:14px;margin:16px 0;
+background:var(--warn-bg);max-width:720px}
+.trial-box h2{border:none;padding:0;margin-top:0}
+.trial-switch{display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 8px}
+.trial-switch .trial-label{font-weight:bold}
+.premium-box{border:2px solid var(--blue);border-radius:8px;padding:14px 16px;
+margin:16px 0;background:var(--bg-sub)}
+.premium-box h3{margin-top:0}
+.premium-box dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:8px 0}
+.premium-box dt{font-weight:bold}.premium-box dd{margin:0}
+.premium-line{font-size:16px}
+@media print{.trial-banner,.trial-box,.trial-switch{display:none!important}}
+
+/* 割増ロジックの確認画面の数値仕様（S059「科学的デザイン設計図」で決定）
+   本文16px・行間1.6、表の文字15px・行間1.5、見出し20px太字、
+   セルの余白8px 10px、罫線1px #76767a、見出し行の背景#f5f5f6、
+   率の表示は太字16px・色#0017c1（白背景とのコントラスト比11.1:1）、
+   本文#1a1a1c（17.38:1）、補助文#4d4d4f（8.43:1）、
+   押せる部品は高さ44px以上、フォーカスは3pxの輪郭 */
+#logic-box table{font-size:16px;line-height:1.5}
+#logic-box th,#logic-box td{padding:8px 10px;border:1px solid #76767a}
+#logic-box th{background:#f5f5f6;font-weight:bold;text-align:left}
+#logic-box .rate{font-weight:bold;font-size:16px;color:#0017c1;white-space:nowrap}
+#logic-box .scene-id{font-weight:bold;white-space:nowrap}
+#logic-box h3{font-size:18px;margin:24px 0 8px}
+@media (max-width:700px){#logic-box{overflow-x:auto}#logic-box table{min-width:720px}}
+@media print{#logic-section{display:none!important}}
+
+/* 王道仕上げの数値仕様（2026-12-12）
+   #503「既存資料のデザイン分析とガイドライン作成」で抽出:
+     主要色 #0017c1（ボタン・見出しの線・率）、文字 #1a1a1c、補助文 #4d4d4f、
+     罫線 #76767a、見出し行/補助背景 #f5f5f6、警告背景 #fff4e0、エラー #b5000f。
+     フォントは端末標準ゴシック（Hiragino/Yu Gothic/Meiryo）、見出し太字。
+     レイアウトは最大幅1100px・左右余白16px・セクション間32px、表は罫線1px・
+     セル余白8px 10px、カード/枠は角丸8〜10px・線2px、装飾は使わない。
+   S059「科学的デザイン設計図」で数値化:
+     本文16px・行間1.6（25.6px）、表16px・行間1.5、見出し h1 25.6px/h2 20px/h3 18px、
+     押せる部品（ボタン・入力・目次リンク）は高さ44px以上（Fittsの法則）、
+     部品どうしの間隔8px以上、フォーカス輪郭3px #0017c1・ずれ2px。
+     コントラスト（白背景）: 本文#1a1a1c=17.4:1、補助#4d4d4f=8.4:1、
+     主要色#0017c1=11.1:1、白文字 on #0017c1=11.1:1、エラー#b5000f=7.0:1。
+     いずれも WCAG 2.1 の 4.5:1 以上。色だけで区別せず、文字のラベルを併記する。
+   DADS（デジタル庁デザインシステム）の考え方を尊重する。印刷だけ帳票に合わせ
+   9〜10.5pt（画面の16px仕様とは別。紙の帳票の形を優先）。 */
+label input,label select,label textarea{min-height:44px;font-size:16px}
+.toc a{min-height:44px;display:inline-flex;align-items:center;padding:6px 4px}
+.btn{min-height:44px;font-size:16px}
+#confirm-panel table,#approval-list table{font-size:16px;line-height:1.5}
+#confirm-panel .rate{font-weight:bold;color:#0017c1;white-space:nowrap}
+#approval-section table{overflow-wrap:anywhere}
+@media (max-width:700px){
+  #approval-list{overflow-x:auto}
+  #approval-list table{min-width:720px}
+  #confirm-panel{overflow-x:auto}
+  #confirm-panel table{min-width:640px}
+}
+@media print{#approval-section,#confirm-panel{display:none!important}}
+
+/* 命令簿は16pxのまま横スクロールで読む（列が潰れて縦書きにならないように） */
+table.ledger-order{min-width:1240px}
+table.ledger-order th{white-space:nowrap}
+table.ledger-order td.col-reason,table.ledger-order td.col-note{white-space:normal}
+@media print{table.ledger-order{min-width:0}}
+
+/* UI思想の改善（2026-12-12、佐野さんの指摘「画面が見づらい」）
+   #503 STEP1抽出: 白地・濃紺#0017c1・罫線・状態色は意味だけ。
+   S059数値仕様: 本文16px/行間1.75、補足14px/行間1.6、見出しh1 28px・h2 22px・h3 18px、
+   主ボタン高さ56px・文字18px、通常ボタン/入力48px、押せる範囲44px以上、
+   グループ内余白8px・グループ間24px、カード余白20px・角丸12px・枠1px #d9d9db、
+   数字の主表示32px太字、テーマ色の面積は主ボタンと現在地だけ、
+   コントラスト4.5:1以上（本文17.4:1、補助8.4:1、主要色11.1:1）。
+   思想: 1画面1目的。今やることを1つ先出し。詳細は折りたたむ。説明文で補わない。 */
+body{line-height:1.75;background:#f5f5f6}
+.inner{max-width:1040px;padding:20px 16px 48px}
+.app-header{background:#fff}
+.app-header .inner{padding:12px 16px}
+.app-title{font-size:20px}
+.app-sub{font-size:14px}
+h1{font-size:28px;margin:4px 0 16px}
+h2{font-size:22px;margin:0 0 12px;border-left:none;padding-left:0}
+h3{font-size:18px}
+.note{font-size:14px;line-height:1.6}
+main section[data-view]{background:#fff;border:1px solid var(--light);
+border-radius:12px;padding:24px;margin:16px 0}
+.toc{position:sticky;top:0;background:#fff;border:1px solid var(--light);
+border-radius:12px;padding:8px;gap:4px;flex-wrap:nowrap;overflow-x:auto;z-index:5}
+.toc a{color:var(--text);font-weight:bold;text-decoration:none;white-space:nowrap;
+padding:10px 14px;border-radius:999px;min-height:44px}
+.toc a:hover{background:var(--bg-sub)}
+.toc a.active{background:var(--blue);color:#fff}
+.toc a.toc-sub{font-weight:normal;color:var(--muted)}
+.toc a.toc-sub.active{color:#fff;font-weight:bold}
+.toc-sep{flex:0 0 1px;background:var(--light);margin:6px 4px}
+.nav-count{background:var(--error);color:#fff;border-radius:999px;
+padding:1px 8px;margin-left:6px;font-size:14px}
+.toc a.active .nav-count{background:#fff;color:var(--error)}
+.next-action{border:2px solid var(--blue);border-radius:12px;
+padding:20px;margin:0 0 20px;background:#eef2ff}
+.next-title{font-size:22px;font-weight:bold;margin:0 0 6px;line-height:1.4}
+.next-text{margin:0 0 14px}
+.btn-big{min-height:56px;padding:14px 28px;font-size:18px}
+.summary-subhead{font-size:18px;margin:24px 0 10px}
+.cards{gap:16px}
+.card{border:1px solid var(--light);border-radius:12px;padding:20px}
+.card.self{order:-1;border:2px solid var(--blue)}
+.card .big{font-size:32px}
+.step-head{display:flex;align-items:center;gap:10px;margin:28px 0 8px}
+.step-num{display:inline-flex;align-items:center;justify-content:center;
+width:32px;height:32px;border-radius:50%;background:var(--blue);color:#fff;
+font-size:18px;font-weight:bold;flex:0 0 32px}
+.time-box{background:#fff;border:1px solid var(--light)}
+.time-box label input[type="time"]{font-size:20px;min-height:56px;max-width:220px}
+details.more{border:1px solid var(--light);border-radius:8px;
+padding:6px 14px;margin:12px 0;background:#fff}
+details.more>summary{cursor:pointer;font-weight:bold;color:var(--blue);
+min-height:44px;display:flex;align-items:center}
+details.more .reason-box{border:none;background:#fff;padding:8px 0}
+label{margin:10px 0}
+label input,label select,label textarea{min-height:48px}
+.btn{min-height:48px}
+.trial-switch .btn{min-height:44px;padding:6px 10px;font-size:14px}
+.trial-banner{font-size:14px;padding:8px 14px}
+#login-view{max-width:640px;margin:24px auto;background:#fff;
+border:1px solid var(--light);border-radius:12px;padding:24px}
+.trial-box{background:#fff4e0}
+.trial-box .row{gap:8px}
+.band,.message,.error-box{border-radius:12px}
+table th{background:#eef2ff}
+@media (max-width:700px){
+  .inner{padding:12px 8px 40px}
+  main section[data-view]{padding:16px 12px;border-radius:8px}
+  h1{font-size:24px}.next-title{font-size:20px}
+  .btn-big{width:100%}
+  .toc{border-radius:8px}
+}
+@media print{
+  body{background:#fff}
+  main section[data-view]{border:none;padding:0;margin:0}
+  body.print-list-section #list-section,
+  body.print-orderbook-section #orderbook-section,
+  body.print-leavebook-section #leavebook-section{display:block!important}
+  .next-action,.toc{display:none!important}
+}
+.card{padding:16px}
+.card dl{gap:2px 12px}
+.card h3{margin-bottom:4px}
+.card .sub{margin:0}
+.card .big{margin:2px 0 8px}
+
+/* UI突き詰め第2巡（2026-12-12）
+   S059数値: 入力は768px以上で2列（列間24px・行間8px）、ラベル余白8px、
+   主ボタンは画面に1つ（試用切替の現在地は塗らない）、
+   給与の仕事タブは高さ48px・現在地だけ塗る、命令簿の表15px・最小幅1080px */
+.btn-current{background:#eef2ff;color:var(--blue);border:2px solid var(--blue)}
+.sub-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 20px}
+.sub-tabs .btn.active{background:var(--blue);color:#fff;border-color:var(--blue)}
+.compact-people{list-style:none;padding:0;margin:8px 0}
+.compact-people li{padding:10px 4px;border-bottom:1px solid var(--light)}
+.others-head{margin:20px 0 4px}
+.next-row{margin-top:16px}
+@media (min-width:768px){
+  #record-form{display:grid;grid-template-columns:1fr 1fr;column-gap:24px;align-items:start}
+  #record-form .step-head,#record-form details.more,#record-form .row,
+  #record-form>label.check{grid-column:1/-1}
+  #record-form .time-box{grid-column:1/-1;display:grid;
+    grid-template-columns:1fr 1fr;column-gap:24px;align-items:start}
+  #record-form .time-box legend{grid-column:1/-1}
+  #record-form .time-box .note{grid-column:1/-1}
+  #record-form label{margin:6px 0}
+  #record-form label input,#record-form label select{max-width:none}
+}
+table.ledger-order{min-width:1080px;font-size:15px}
+#basis-box table,#logic-box table{font-size:15px}
+.setting-item>summary,.staff-item>summary{font-size:16px}
+@media print{.sub-tabs{display:none!important}}
+
+/* UI突き詰め第3巡: 狭い画面でも時刻は2列、設定・職員は絞り込み */
+@media (max-width:767px){
+  #record-form .time-box{display:grid;grid-template-columns:1fr 1fr;
+    column-gap:12px;align-items:start}
+  #record-form .time-box legend,#record-form .time-box .note,
+  #record-form .time-box label.check{grid-column:1/-1}
+  #record-form label{margin:8px 0}
+}
+.trial-banner{margin:8px 0}
+
+/* UI突き詰め第4巡: ヘッダー圧縮（立場切替は選択欄1つ） */
+.trial-switch .trial-label{display:inline-flex;align-items:center;gap:8px;margin:0}
+.trial-switch select{min-height:44px;font-size:16px;padding:6px 10px;
+border:2px solid var(--border);border-radius:6px;background:#fff}
+.app-header .inner{padding:8px 16px}
+@media print{.ledger-meta{display:block!important}}
+
+/* 残り30%の改善（2026-12-12）: 入力の手順画面化と命令簿カード
+   #503 STEP1抽出: 白地・濃紺#0017c1・罫線・状態色は意味だけ。
+   S059数値仕様: 本文16px/行間1.75、補足14px、主ボタン56px・18px、
+   押せる範囲44px以上、種類カード高さ72px以上・間隔12px、
+   手順表示は現在地だけ塗る（#0017c1・白文字、コントラスト11.1:1）、
+   カード余白20px・角丸12px・枠1px #d9d9db、区分チップ14px太字。
+   ECRS(#278): 欄は消さず、手順ごとに分けて同時に見える欄を減らす。
+   任意欄は手順3へ寄せ、日をまたぐ欄は必要なときだけ出す。 */
+#record-form{display:block}
+.step-progress{display:flex;gap:8px;list-style:none;padding:0;margin:0 0 20px;flex-wrap:wrap}
+.step-progress li{flex:1 1 160px}
+.step-progress button{width:100%;min-height:52px;display:flex;align-items:center;gap:10px;
+padding:8px 14px;border:2px solid var(--light);border-radius:999px;background:#fff;
+font-weight:bold;cursor:pointer;text-align:left}
+.step-progress button .step-num{background:#fff;color:var(--blue);border:2px solid var(--blue)}
+.step-progress button.active{background:var(--blue);color:#fff;border-color:var(--blue)}
+.step-progress button.active .step-num{background:#fff;color:var(--blue);border-color:#fff}
+.step-progress button.done{border-color:var(--blue);color:var(--blue)}
+.step-panel .step-head{margin-top:0}
+.kind-box{border:none;padding:0;margin:0 0 8px}
+.kind-box legend{font-weight:bold;padding:0;margin-bottom:8px}
+.kind-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.kind-card{display:flex;flex-direction:column;gap:2px;min-height:72px;margin:0;
+padding:14px;border:2px solid var(--light);border-radius:12px;cursor:pointer;background:#fff}
+.kind-card input{width:20px;height:20px;margin:0 0 4px}
+.kind-card span{font-size:18px;font-weight:bold}
+.kind-card small{font-size:14px;color:var(--muted);font-weight:normal}
+.kind-card:has(input:checked){border-color:var(--blue);background:#eef2ff}
+.kind-card:has(input:focus-visible){outline:3px solid var(--blue);outline-offset:2px}
+.step-grid{display:grid;grid-template-columns:1fr 1fr;column-gap:24px;align-items:start}
+.step-grid label input,.step-grid label select{max-width:none}
+.field-hint{display:block;font-size:14px;font-weight:normal;color:var(--muted);margin-top:4px}
+.step-nav{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:24px}
+.step-nav .btn-main{flex:1 1 280px}
+.conditional{grid-column:1/-1;border:1px solid var(--light);border-radius:8px;
+padding:4px 14px;background:var(--bg-sub)}
+.actual-result{grid-column:1/-1;font-size:18px;font-weight:bold;line-height:1.6;
+background:#eef2ff;border-radius:8px;padding:14px;margin:8px 0 0}
+.step-summary{border:2px solid var(--blue);border-radius:12px;padding:16px 20px;
+margin:0 0 20px;background:#eef2ff}
+.step-summary dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0 0 10px}
+.step-summary dt{font-weight:bold}.step-summary dd{margin:0}
+#record-form [aria-invalid="true"]{border-color:var(--error);outline:2px solid var(--error)}
+.order-cards{display:grid;gap:16px;margin:16px 0}
+.order-card{border:1px solid var(--light);border-radius:12px;padding:16px 20px;background:#fff}
+.order-card h4{margin:0 0 8px;font-size:18px}
+.order-totals{border:2px solid var(--blue);background:#eef2ff}
+.order-card-head{display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:18px}
+.order-actual{font-size:20px;font-weight:bold;margin:8px 0}
+.order-cats{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.cat-chip{display:inline-block;border:1px solid var(--blue);color:var(--blue);
+border-radius:999px;padding:2px 12px;font-size:14px;font-weight:bold;background:#fff}
+.order-dl{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:10px 0 0}
+.order-dl dt{font-weight:bold}.order-dl dd{margin:0}
+@media (max-width:700px){
+  .kind-cards{grid-template-columns:1fr}
+  .step-grid{grid-template-columns:1fr}
+  .step-progress li{flex:1 1 100px}
+  .step-progress button{padding:8px 10px;font-size:14px}
+  .order-card{padding:14px}
+  .order-dl{grid-template-columns:1fr}
+  .order-dl dt{margin-top:8px}
+}
+@media print{
+  .order-cards,.step-progress,.step-nav{display:none!important}
+  details.ledger-details>summary,details.ledger-meta>summary{display:none!important}
+  details.ledger-details,details.ledger-meta{border:none;padding:0}
+}
+@media print{
+  /* 帳票表は紙の幅に収める。画面の横スクロールを印刷へ持ち込まない */
+  table.ledger,table.ledger-order{width:100%;min-width:0;table-layout:fixed}
+  table.ledger th,table.ledger td{white-space:normal;overflow-wrap:anywhere;padding:2px}
+  table.ledger .col-num{width:42px}
+  table.ledger .col-date{width:62px}
+  table.ledger .col-order,table.ledger .col-sub,table.ledger .col-stamp,
+  table.ledger .col-reason,table.ledger .col-note{width:auto;min-width:0}
 }
