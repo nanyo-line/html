@@ -24,10 +24,17 @@
   <section id="login-view">
     <h1>ログイン</h1>
     <div id="login-error" class="error-box" role="alert" hidden></div>
-    <div id="trial-login-box" class="trial-box" hidden>
+    <div id="trial-login-box" class="trial-box">
       <h2>まず、立場を選んでください（試用中）</h2>
       <p><strong>実在の職員の記録は入れないでください。</strong></p>
-      <div id="trial-login-buttons" class="row"></div>
+      <div id="trial-login-buttons" class="row">
+        <button type="button" class="btn btn-sub btn-small" data-trial-id="S001">一般（架空 太郎）に切り替える</button>
+        <button type="button" class="btn btn-sub btn-small" data-trial-id="K101">係長（架空 係長）に切り替える</button>
+        <button type="button" class="btn btn-sub btn-small" data-trial-id="K102">課長補佐（架空 補佐）に切り替える</button>
+        <button type="button" class="btn btn-sub btn-small" data-trial-id="K001">主務課長（架空 課長）に切り替える</button>
+        <button type="button" class="btn btn-sub btn-small" data-trial-id="P001">給与担当（架空 給与）に切り替える</button>
+      </div>
+      <p class="note" id="trial-note">IDと合言葉は不要です。立場を選ぶだけで試せます。</p>
     </div>
     <details class="more" id="login-details"><summary>職員IDと合言葉でログインする（実運用）</summary>
     <form id="login-form">

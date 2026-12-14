@@ -136,7 +136,7 @@ function renderTrial() {
   banner.hidden = false;
   banner.textContent = "試用・検証モードです。実在の職員の記録は入れないでください。";
   loginBox.hidden = false;
-  $("#trial-login-buttons").innerHTML = trialButtonsHtml();
+  if (trialStaff.length) $("#trial-login-buttons").innerHTML = trialButtonsHtml();
   switchBox.hidden = !me;
   switchBox.innerHTML = me
     ? `<label class="trial-label">立場（試用中）
@@ -151,7 +151,13 @@ async function fetchTrial() {
   try {
     const d = await api("/api/trial");
     trialMode = !!d.trial_mode; trialStaff = d.trial_staff || [];
-  } catch { trialMode = false; trialStaff = []; }
+  } catch {
+    // 確かめられなかったときも、試用の入口は消さない。
+    // 消すと、IDと合言葉でも入れない詰まりになる。
+    trialMode = true;
+    const note = $("#trial-note");
+    if (note) note.textContent = "試用の状態を確かめられませんでした。立場を選んでみてください。入れない場合は、画面を読み直してください。";
+  }
   renderTrial();
 }
 document.addEventListener("click", async (e) => {

@@ -3620,7 +3620,7 @@ class Handler(SimpleHTTPRequestHandler):
         for key, item in (proposed or {}).items():
             if key not in ranges and key not in (
                 "rounding_rule", "break_rule",
-                "cross_day_mode", "include_weekly_holiday_in_cumulative",
+                "cross_day_mode", "include_weekly_holiday_in_cumulative", "trial_mode",
             ):
                 return f"知らない設定です: {key}"
             value = item.get("value")
