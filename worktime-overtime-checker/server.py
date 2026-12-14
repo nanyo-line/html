@@ -201,6 +201,7 @@ def make_staff(sid, name, dept, role, password, dept_from="2000-01-01",
 def _seed_settings():
     """初期設定だけを返す（合言葉の計算をしないので読み込みが速い）。"""
     return {
+        "trial_mode": {"value": True, "source": "試用・検証モード。実運用へ移るとき、給与担当がサンプル職員を全員無効にすると自動で終わる", "effective": None},
         "weekly_frame_minutes": {"value": 2325, "source": "本人の提示（2026-12-12）。条例・規則での確認は未了", "effective": None},
         "overtime_cap_minutes": {"value": None, "source": "南陽市の条例・規則とマニュアル（未受領）", "effective": None},
         "alert_warning_minutes": {"value": None, "source": "南陽市の条例・規則とマニュアル（未受領）", "effective": None},
@@ -265,12 +266,19 @@ def load():
                 s["role"] = ROLE_ALIASES[s["role"]]
             if s.get("title") == "課長":
                 s["title"] = "主務課長"
-        # 試用中（有効なサンプルが残っている）で係長・課長補佐のサンプルが
-        # 無い旧データには、架空サンプルを補う。実運用（全員無効）では補わない
+        # 試用・検証モードは、サンプル職員の有効・無効で暗黙に決めない。
+        # 設定 trial_mode で明示する。旧データに設定が無く、実在の職員が
+        # まだ登録されていない場合は試用中として扱い、サンプルを補う。
+        # これにより、旧データが残ったサーバーでも、IDと合言葉なしで
+        # 立場を選んで試せる。実運用は trial_mode=False で明示する。
+        settings = data.setdefault("settings", {})
+        if "trial_mode" not in settings:
+            has_real = any(not x.get("is_sample") for x in data.get("staff", []))
+            settings["trial_mode"] = {"value": not has_real,
+                                      "source": "旧データからの移行（実在の職員が未登録なら試用中）",
+                                      "effective": None}
         have = {x["id"] for x in data.get("staff", [])}
-        if (any(x.get("is_sample") and x.get("active")
-                for x in data.get("staff", []))
-                and not {"K101", "K102"}.issubset(have)):
+        if settings["trial_mode"].get("value"):
             for sample in seed()["staff"]:
                 if sample["is_sample"] and sample["id"] not in have:
                     data["staff"].append(sample)
@@ -1146,19 +1154,32 @@ def mark_affected_reconfirm(data, staff_id, month, changed_date, reason_text):
     return affected
 
 
+SAMPLE_PASSWORDS = {"S001": "sample001", "S002": "sample002",
+                    "K101": "samplek11", "K102": "samplek12",
+                    "K001": "samplek01", "P001": "samplep01"}
+
+
 def trial_staff(data):
-    """試用・検証モードで切り替えられる職員（有効な架空のサンプルだけ）。"""
-    return [s for s in data["staff"] if s.get("is_sample") and s.get("active")]
+    """試用・検証モードで切り替えられる職員（架空のサンプルだけ）。
+
+    試用中は、サンプルが無効になっていても立場として選べる。
+    選んだときに有効へ戻す。無効化の操作で試用が黙って終わり、
+    IDと合言葉でも入れない状態を作らないためである。
+    """
+    if not trial_mode(data):
+        return []
+    return [s for s in data["staff"] if s.get("is_sample")]
 
 
 def trial_mode(data):
-    """試用・検証モードかどうか。
+    """試用・検証モードかどうか。設定で明示する。
 
-    有効なサンプル職員が残っている間だけ試用中とする。給与担当が
-    サンプル職員を全員無効にすると実運用になり、合言葉なしの切り替えは
-    サーバー側でもできなくなる（画面で隠すだけにしない）。
+    給与担当がサンプル職員を全員無効にすると、設定も自動で
+    実運用（False）になり、合言葉なしの切り替えはサーバー側でも
+    できなくなる（画面で隠すだけにしない）。
     """
-    return bool(trial_staff(data))
+    item = (data.get("settings") or {}).get("trial_mode") or {}
+    return bool(item.get("value"))
 
 
 def trial_payload(data):
@@ -2302,6 +2323,11 @@ class Handler(SimpleHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         pass
+
+    def end_headers(self):
+        # 画面のファイルを古い写しのまま使わない。版を替えたらすぐ届く。
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
 
     def send_json(self, obj, code=200):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -3719,6 +3745,16 @@ class Handler(SimpleHTTPRequestHandler):
             return self.error("給与担当が0人になるため無効にできません。"
                               "先に別の給与担当を登録してください")
         s["active"] = active
+        if active and s.get("is_sample"):
+            data.setdefault("settings", {})["trial_mode"] = {
+                "value": True, "source": "給与担当がサンプル職員を有効に戻したため試用・検証モード",
+                "effective": None}
+        if not active and s.get("is_sample") and not any(
+                x.get("is_sample") and x.get("active") for x in data["staff"]):
+            # サンプルを全員無効にした時点で、試用を明示的に終わらせる
+            data.setdefault("settings", {})["trial_mode"] = {
+                "value": False, "source": "給与担当がサンプル職員を全員無効にしたため実運用へ移行",
+                "effective": None}
         if not active:
             for token, (sid, _exp) in list(SESSIONS.items()):
                 if sid == s["id"]:
