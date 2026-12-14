@@ -2708,6 +2708,13 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.error(
                         "切り替えられるのは、有効なサンプル職員の立場だけです。"
                         "一般・係長・課長補佐・主務課長・給与担当から選んでください", 403)
+                target["active"] = True
+                target["must_change_password"] = False
+                known = SAMPLE_PASSWORDS.get(target["id"])
+                if known:
+                    salt, digest = hash_password(known)
+                    target["salt"], target["password_hash"] = salt, digest
+                save(data)
                 token = secrets.token_hex(24)
                 SESSIONS[token] = (target["id"],
                                    (now_jst() + timedelta(hours=12))
