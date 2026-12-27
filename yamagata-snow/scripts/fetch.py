@@ -106,8 +106,16 @@ def update(old, fetch=get, now=None):
     data = {**old, "runs": {**old.get("runs", {})}}
     day = lambda n: f"{BASE}smsnd_sm{now - timedelta(days=n):%m%d}.csv"
     def cum():
-        try: return cumulative(fetch(day(1)))
-        except OSError: return cumulative(fetch(day(2)))
+        # 前日分のファイルは、公開前だと1年前の同じ日付のファイルが残っている。
+        # 中身の日付が期待どおりのものだけ使う。
+        for n in (1, 2):
+            try:
+                result = cumulative(fetch(day(n)))
+            except OSError:
+                continue
+            if {v["date"] for v in result.values()} == {f"{now - timedelta(days=n):%Y-%m-%d}"}:
+                return result
+        raise ValueError("累積降雪量の日付が合いません")
     jobs = {"depth": lambda: depth(fetch(BASE + "snc00_rct.csv")),
             "snowfall": lambda: snowfall(fetch(BASE + "sndall00_rct.csv")),
             "cumulative": cum,
