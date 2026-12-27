@@ -1,0 +1,80 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>山形県雪情報（実証版）</title>
+<style>
+:root{--ink:#14283d;--bg:#eef3f7;--card:#fff;--blue:#1757a6;--warn:#8a4b00}
+body{margin:0;font:16px/1.6 "BIZ UDPGothic",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header,main,footer{max-width:1200px;margin:auto;padding:12px}
+h1{margin:0;font-size:1.6rem}button{font:inherit;min-height:44px;margin:4px 4px 0 0;padding:4px 14px;border:1px solid var(--blue);border-radius:4px;background:var(--card);color:var(--blue);cursor:pointer}
+button[aria-pressed=true]{background:var(--blue);color:#fff}
+.cols{display:grid;grid-template-columns:3fr 2fr;gap:12px}@media(max-width:800px){.cols{grid-template-columns:1fr}}
+section{background:var(--card);padding:12px;border-radius:6px;margin-bottom:12px}
+svg{width:100%;max-height:70vh;background:#dcebf5;border-radius:4px}svg text{font-size:13px;fill:var(--ink)}g[data-id]{cursor:pointer}
+.big{font-size:2.6rem;font-weight:700}.warn{color:var(--warn);font-weight:700}small{display:block}
+table{width:100%;border-collapse:collapse}td{border-top:1px solid #cdd8e2;padding:4px}
+</style>
+<header><h1>山形県雪情報（実証版）</h1><div id="fresh" role="status">読み込み中</div><p id="notice" class="warn"></p><nav id="scenes"></nav><nav id="regions"></nav></header>
+<main><div class="cols"><div><section><svg id="map" viewBox="0 0 600 640" aria-label="山形県の観測地点"></svg><small id="mapnote"></small></section><section><table id="list"></table></section></div>
+<aside><section id="panel"></section></aside></div>
+<section><h2>これからの降雪量予報</h2><p id="forecast"></p></section></main><footer id="foot"></footer>
+<script>
+const $=i=>document.getElementById(i),esc=s=>String(s??"").replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
+const SCENES={"雪かき・外出":"急な天候変化や落雪に注意してください。","通勤・通学・移動":"道路の通行止めや路面状態は、このページでは分かりません。","雪下ろし・安全":"安全かどうかは、この数字だけでは決められません。","県内の状況把握":""};
+const SRC="出典：気象庁「最新の気象データ」";
+let C,D,region="",scene="",sel="";
+const time=t=>t?new Date(t).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}):"不明";
+const old=t=>Date.now()-new Date(t)>C.stale_hours*36e5;
+const val=x=>!x?"観測なし":x.v===null?x.s:x.v+"cm";
+const flag=t=>t&&old(t)?'<span class="warn">古いデータです</span> ':"";
+function stations(){
+ const a=Object.entries(D.depth||{}).map(([id,s])=>{const m=C.stations[s.name]||["市町村未設定",""];return{id,...s,town:m[0],region:m[1],pos:(D.positions||{})[id]}});
+ for(const n of C.no_observation)if(!a.some(s=>s.name===n.name))a.push({id:n.name,name:n.name,town:n.municipality,region:n.region});
+ return a.filter(s=>!region||s.region===region)}
+const outside=s=>s.town!==C.focus&&C.nearby.includes(s.name)?`（${C.focus}の外の観測地点）`:"";
+const now=s=>`<span class="${s.depth?.v!=null?"big":"warn"}">${val(s.depth)}</span>${s.at?`<small>${flag(s.at)}積雪深 ${time(s.at)}観測 ${SRC}</small>`:""}`;
+function detail(s){
+ const f=(D.snowfall||{})[s.id],c=(D.cumulative||{})[s.id];
+ const rows=[3,6,12,24,48,72].map(h=>`<tr><td>${h}時間降雪量</td><td>${val(f?.["h"+h])}</td></tr>`).join("");
+ const cold=c&&Date.now()-new Date(c.date+"T00:00+09:00")>3*864e5;
+ return `<button data-back>県全体に戻る</button><h2>${esc(s.name)}観測地点</h2><p>${esc(s.town)}${outside(s)}</p>${now(s)}
+ <h3>これまでの降雪量</h3><table>${rows}</table><small>${f?flag(f.at)+time(f.at)+"観測 "+SRC:"降雪量の観測なし"}</small>
+ <p>今季の累積降雪量 <b>${val(c?.total)}</b><small>${c?(cold?'<span class="warn">古いデータです</span> ':"")+`${c.since}から${c.date}まで ${SRC}`:""}</small></p>
+ <p><a href="#forecast">${C.forecast_points.includes(s.name)?"この地点を含む":""}県内4地点の予報を見る</a></p>`}
+function forecastHtml(){const f=D.forecast;if(!f)return `予報は発表なし、または取得できていません。<a href="${C.forecast_url}">山形地方気象台のページ</a>で確認してください。`;
+ const rows=C.forecast_points.map(n=>{const v=f.points[n];return `<tr><td>${esc(n)}地点</td><td><b>${v?v.min_cm+"〜"+v.max_cm+"cm":"発表なし"}</b></td></tr>`}).join("");
+ return `<table>${rows}</table><small>${time(f.issued_at)}発表。対象は${time(f.period_start)}から${time(f.period_end)}まで。出典：${esc(f.source)}。<a href="${C.forecast_url}">山形地方気象台のページ</a></small>`}
+function render(){
+ const all=stations(),s=all.find(x=>x.id===sel);
+ const buttons=(o,cur,k)=>o.map(n=>`<button data-${k}="${n}" aria-pressed="${n===cur}">${n||"全地域"}</button>`).join("");
+ $("scenes").innerHTML=buttons(Object.keys(SCENES),scene,"scene");
+ $("regions").innerHTML=buttons(["","村山","最上","置賜","庄内"],region,"region");
+ const near=all.filter(x=>C.nearby.includes(x.name)||C.no_observation.some(n=>n.name===x.name));
+ const show=scene&&scene!=="県内の状況把握";
+ $("panel").innerHTML=s?detail(s):`${show?`<button data-back>県全体に戻る</button><h2>${scene}</h2><p class="warn">${SCENES[scene]}</p>`:`<h2>${C.focus}の周囲の観測地点</h2>`}
+ <p>${C.focus}内には気象庁の積雪観測地点がありません。下は市外の地点の値です。</p>
+ ${near.map(x=>`<h3><button data-id="${x.id}">${esc(x.name)}</button> ${esc(x.town)}</h3>${now(x)}${show&&scene==="雪下ろし・安全"?`<small>24時間降雪量 ${val(D.snowfall?.[x.id]?.h24)}（${time(D.snowfall?.[x.id]?.at)}観測）</small>`:""}`).join("")||"この地域にはありません。"}
+ ${show&&(scene==="雪かき・外出"||scene==="通勤・通学・移動")?`<h3>これからの予報</h3>${forecastHtml()}`:show?'<p><a href="#forecast">これからの予報を見る</a></p>':""}`;
+ $("list").innerHTML="<caption>観測地点の一覧（積雪深）</caption>"+all.map(x=>`<tr><td><button data-id="${x.id}">${esc(x.name)}</button><small>${esc(x.town)}</small></td><td><b>${val(x.depth)}</b></td><td><small>${x.at?flag(x.at)+time(x.at)+"観測 気象庁":""}</small></td></tr>`).join("");
+ draw(all)}
+let B=null;
+function draw(all){
+ const X=lon=>(lon-139.45)*470,Y=lat=>(39.25-lat)*430;
+ const path=g=>(g.type==="Polygon"?[g.coordinates]:g.coordinates).flat().map(r=>"M"+r.map(p=>X(p[0])+","+Y(p[1])).join("L")+"Z").join("");
+ const towns=(B?.features||[]).map(f=>{const n=f.properties.N03_004,on=n===C.focus;return`<path d="${path(f.geometry)}" fill="${on?"#ffe08a":"#e9f2e4"}" stroke="${on?"#8a4b00":"#aabbca"}" stroke-width="${on?3:1}"><title>${esc(n)}</title></path>${on?`<text x="${X(140.15)}" y="${Y(38.08)}">${esc(n)}（観測地点なし）</text>`:""}`}).join("");
+ $("map").innerHTML=towns+all.filter(s=>s.pos&&s.depth&&s.depth.s!=="観測なし").map(s=>{const x=X(s.pos[1]),y=Y(s.pos[0]);return`<g data-id="${s.id}" tabindex="0" role="button"><circle cx="${x}" cy="${y}" r="${s.id===sel?9:6}" fill="#1757a6"/><text x="${x+9}" y="${y+4}">${esc(s.name)} ${val(s.depth)}${s.at&&old(s.at)?"（古い）":""}</text></g>`}).join("");
+ const times=all.map(s=>s.at).filter(Boolean).sort();
+ $("mapnote").textContent=(times.length?`${time(times.at(-1))}観測の積雪深。${SRC}。`:"")+(B?"境界：国土数値情報。":`市町村境界データが未設置のため、${C.focus}の範囲は表示できていません。`)}
+function status(){
+ const names={depth:"積雪深",snowfall:"降雪量",cumulative:"累積降雪量",forecast:"予報"};
+ $("fresh").innerHTML=Object.entries(names).map(([k,n])=>{const r=D.runs?.[k],t=r?.last_success;return`${n}：最後の取得 ${time(t)} ${t?flag(t):""}${r&&!r.ok?`<span class="warn">取得失敗（${esc(r.error)}）</span>`:""}`}).join("<br>")}
+document.addEventListener("click",e=>{const t=e.target.closest("[data-id],[data-region],[data-scene],[data-back]");if(!t)return;const d=t.dataset;
+ if(d.id)sel=d.id;else if(d.region!==undefined){region=d.region;sel=""}else if(d.scene){scene=d.scene;sel=""}else{sel=scene=region=""}render()});
+document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.dataset.id){sel=e.target.dataset.id;render()}});
+const json=u=>fetch(u,{cache:"no-store"}).then(r=>{if(!r.ok)throw Error(r.status);return r.json()});
+async function load(){
+ try{[C,D]=await Promise.all([json("config.json"),json("data/data.json")]);B=await json("data/boundaries.geojson").catch(()=>null)}
+ catch(e){$("fresh").innerHTML='<span class="warn">データを読み込めませんでした。時間をおいて開き直してください。</span>';return}
+ $("notice").textContent=C.notice;status();render();
+ $("forecast").innerHTML=forecastHtml();
+ $("foot").innerHTML=`${SRC}（加工して作成）<br>運営主体：${esc(C.operator)}${C.contact?`　問い合わせ先：${esc(C.contact)}`:""}<br>${esc(C.notice)}`}
+load();setInterval(load,6e5);
+</script></html>
