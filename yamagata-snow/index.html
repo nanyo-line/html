@@ -11,11 +11,11 @@ section{background:var(--card);padding:12px;border-radius:6px;margin-bottom:12px
 svg{width:100%;max-height:70vh;background:#dcebf5;border-radius:4px}svg text{font-size:13px;fill:var(--ink)}g[data-id]{cursor:pointer}
 .big{font-size:2.6rem;font-weight:700}.warn{color:var(--warn);font-weight:700}small{display:block}
 table{width:100%;border-collapse:collapse}td{border-top:1px solid #cdd8e2;padding:4px}
+.fc{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}@media(max-width:800px){.fc{grid-template-columns:repeat(2,1fr)}}.fc div{background:#eef3f7;border-radius:6px;padding:8px;text-align:center}.fc b{font-size:1.5rem;display:block}h2{margin:4px 0}
 </style>
 <header><h1>山形県雪情報（実証版）</h1><div id="fresh" role="status">読み込み中</div><nav id="regions"></nav></header>
-<main><div class="cols"><div><section><svg id="map" viewBox="0 0 600 640" aria-label="山形県の観測地点"></svg><small id="mapnote"></small></section><section><table id="list"></table></section></div>
-<aside><section id="panel"></section></aside></div>
-<section><h2>これからの降雪量予報</h2><p id="forecast"></p></section></main><footer id="foot"></footer>
+<main><section><h2>これからの降雪量予報</h2><div id="forecast"></div></section><div class="cols"><div><section><svg id="map" viewBox="0 0 600 640" aria-label="山形県の観測地点"></svg><small id="mapnote"></small></section><section><table id="list"></table></section></div>
+<aside><section id="panel"></section></aside></div></main><footer id="foot"></footer>
 <script>
 const $=i=>document.getElementById(i),esc=s=>String(s??"").replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
 const SRC="出典：気象庁「最新の気象データ」";
@@ -39,8 +39,8 @@ function detail(s){
  <p>今季の累積降雪量 <b>${val(c?.total)}</b><small>${c?(cold?'<span class="warn">更新が遅れています</span> ':"")+`${c.since}から${c.date}まで ${SRC}`:""}</small></p>
  <p><a href="#forecast">${C.forecast_points.includes(s.name)?"この地点を含む":""}県内4地点の予報を見る</a></p>`}
 function forecastHtml(){const f=D.forecast;if(!f)return `予報は発表なし、または取得できていません。<a href="${C.forecast_url}">山形地方気象台のページ</a>で確認してください。`;
- const rows=C.forecast_points.map(n=>{const v=f.points[n];return `<tr><td>${esc(n)}地点</td><td><b>${v?v.min_cm+"〜"+v.max_cm+"cm":"発表なし"}</b></td></tr>`}).join("");
- return `<table>${rows}</table><small>${time(f.issued_at)}発表。対象は${time(f.period_start)}から${time(f.period_end)}まで。出典：${esc(f.source)}。<a href="${C.forecast_url}">山形地方気象台のページ</a></small>`}
+ const rows=C.forecast_points.map(n=>{const v=f.points[n];return `<div>${esc(n)}地点<b>${v?v.min_cm+"〜"+v.max_cm+"cm":"発表なし"}</b></div>`}).join("");
+ return `<div class="fc">${rows}</div><small>${time(f.issued_at)}発表。対象は${time(f.period_start)}から${time(f.period_end)}まで。出典：${esc(f.source)}。<a href="${C.forecast_url}">山形地方気象台のページ</a></small>`}
 function render(){
  const all=stations(),s=all.find(x=>x.id===sel);
  const buttons=(o,cur,k)=>o.map(n=>`<button data-${k}="${n}" aria-pressed="${n===cur}">${n||"全地域"}</button>`).join("");
