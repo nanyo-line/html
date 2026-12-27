@@ -23,7 +23,7 @@ let C,D,region="",sel="";
 const time=t=>t?new Date(t).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}):"不明";
 const old=t=>Date.now()-new Date(t)>C.stale_hours*36e5;
 const val=x=>!x?"観測なし":x.v===null?x.s:x.v+"cm";
-const flag=t=>t&&old(t)?'<span class="warn">古いデータです</span> ':"";
+const flag=t=>t&&old(t)?'<span class="warn">更新が遅れています</span> ':"";
 function stations(){
  const a=Object.entries(D.depth||{}).map(([id,s])=>{const m=C.stations[s.name]||["市町村未設定",""];return{id,...s,town:m[0],region:m[1],pos:(D.positions||{})[id]}});
  for(const n of C.no_observation)if(!a.some(s=>s.name===n.name))a.push({id:n.name,name:n.name,town:n.municipality,region:n.region});
@@ -36,7 +36,7 @@ function detail(s){
  const cold=c&&Date.now()-new Date(c.date+"T00:00+09:00")>3*864e5;
  return `<button data-back>県全体に戻る</button><h2>${esc(s.name)}観測地点</h2><p>${esc(s.town)}${outside(s)}</p>${now(s)}
  <h3>これまでの降雪量</h3><table>${rows}</table><small>${f?flag(f.at)+time(f.at)+"観測 "+SRC:"降雪量の観測なし"}</small>
- <p>今季の累積降雪量 <b>${val(c?.total)}</b><small>${c?(cold?'<span class="warn">古いデータです</span> ':"")+`${c.since}から${c.date}まで ${SRC}`:""}</small></p>
+ <p>今季の累積降雪量 <b>${val(c?.total)}</b><small>${c?(cold?'<span class="warn">更新が遅れています</span> ':"")+`${c.since}から${c.date}まで ${SRC}`:""}</small></p>
  <p><a href="#forecast">${C.forecast_points.includes(s.name)?"この地点を含む":""}県内4地点の予報を見る</a></p>`}
 function forecastHtml(){const f=D.forecast;if(!f)return `予報は発表なし、または取得できていません。<a href="${C.forecast_url}">山形地方気象台のページ</a>で確認してください。`;
  const rows=C.forecast_points.map(n=>{const v=f.points[n];return `<tr><td>${esc(n)}地点</td><td><b>${v?v.min_cm+"〜"+v.max_cm+"cm":"発表なし"}</b></td></tr>`}).join("");
