@@ -12,15 +12,14 @@ svg{width:100%;max-height:70vh;background:#dcebf5;border-radius:4px}svg text{fon
 .big{font-size:2.6rem;font-weight:700}.warn{color:var(--warn);font-weight:700}small{display:block}
 table{width:100%;border-collapse:collapse}td{border-top:1px solid #cdd8e2;padding:4px}
 </style>
-<header><h1>山形県雪情報（実証版）</h1><div id="fresh" role="status">読み込み中</div><p id="notice" class="warn"></p><nav id="scenes"></nav><nav id="regions"></nav></header>
+<header><h1>山形県雪情報（実証版）</h1><div id="fresh" role="status">読み込み中</div><p id="notice" class="warn"></p><nav id="regions"></nav></header>
 <main><div class="cols"><div><section><svg id="map" viewBox="0 0 600 640" aria-label="山形県の観測地点"></svg><small id="mapnote"></small></section><section><table id="list"></table></section></div>
 <aside><section id="panel"></section></aside></div>
 <section><h2>これからの降雪量予報</h2><p id="forecast"></p></section></main><footer id="foot"></footer>
 <script>
 const $=i=>document.getElementById(i),esc=s=>String(s??"").replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
-const SCENES={"雪かき・外出":"急な天候変化や落雪に注意してください。","通勤・通学・移動":"道路の通行止めや路面状態は、このページでは分かりません。","雪下ろし・安全":"安全かどうかは、この数字だけでは決められません。","県内の状況把握":""};
 const SRC="出典：気象庁「最新の気象データ」";
-let C,D,region="",scene="",sel="";
+let C,D,region="",sel="";
 const time=t=>t?new Date(t).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}):"不明";
 const old=t=>Date.now()-new Date(t)>C.stale_hours*36e5;
 const val=x=>!x?"観測なし":x.v===null?x.s:x.v+"cm";
@@ -45,14 +44,12 @@ function forecastHtml(){const f=D.forecast;if(!f)return `予報は発表なし�
 function render(){
  const all=stations(),s=all.find(x=>x.id===sel);
  const buttons=(o,cur,k)=>o.map(n=>`<button data-${k}="${n}" aria-pressed="${n===cur}">${n||"全地域"}</button>`).join("");
- $("scenes").innerHTML=buttons(Object.keys(SCENES),scene,"scene");
  $("regions").innerHTML=buttons(["","村山","最上","置賜","庄内"],region,"region");
  const near=all.filter(x=>C.nearby.includes(x.name)||C.no_observation.some(n=>n.name===x.name));
- const show=scene&&scene!=="県内の状況把握";
- $("panel").innerHTML=s?detail(s):`${show?`<button data-back>県全体に戻る</button><h2>${scene}</h2><p class="warn">${SCENES[scene]}</p>`:`<h2>${C.focus}の周囲の観測地点</h2>`}
+ $("panel").innerHTML=s?detail(s):`<h2>${C.focus}の周囲の観測地点</h2>
  <p>${C.focus}内には気象庁の積雪観測地点がありません。下は市外の地点の値です。</p>
- ${near.map(x=>`<h3><button data-id="${x.id}">${esc(x.name)}</button> ${esc(x.town)}</h3>${now(x)}${show&&scene==="雪下ろし・安全"?`<small>24時間降雪量 ${val(D.snowfall?.[x.id]?.h24)}（${time(D.snowfall?.[x.id]?.at)}観測）</small>`:""}`).join("")||"この地域にはありません。"}
- ${show&&(scene==="雪かき・外出"||scene==="通勤・通学・移動")?`<h3>これからの予報</h3>${forecastHtml()}`:show?'<p><a href="#forecast">これからの予報を見る</a></p>':""}`;
+ ${near.map(x=>`<h3><button data-id="${x.id}">${esc(x.name)}</button> ${esc(x.town)}</h3>${now(x)}`).join("")||"この地域にはありません。"}
+`;
  $("list").innerHTML="<caption>観測地点の一覧（積雪深）</caption>"+all.map(x=>`<tr><td><button data-id="${x.id}">${esc(x.name)}</button><small>${esc(x.town)}</small></td><td><b>${val(x.depth)}</b></td><td><small>${x.at?flag(x.at)+time(x.at)+"観測 気象庁":""}</small></td></tr>`).join("");
  draw(all)}
 let B=null;
@@ -66,8 +63,8 @@ function draw(all){
 function status(){
  const names={depth:"積雪深",snowfall:"降雪量",cumulative:"累積降雪量",forecast:"予報"};
  $("fresh").innerHTML=Object.entries(names).map(([k,n])=>{const r=D.runs?.[k],t=r?.last_success;return`${n}：最後の取得 ${time(t)} ${t?flag(t):""}${r&&!r.ok?`<span class="warn">取得失敗（${esc(r.error)}）</span>`:""}`}).join("<br>")}
-document.addEventListener("click",e=>{const t=e.target.closest("[data-id],[data-region],[data-scene],[data-back]");if(!t)return;const d=t.dataset;
- if(d.id)sel=d.id;else if(d.region!==undefined){region=d.region;sel=""}else if(d.scene){scene=d.scene;sel=""}else{sel=scene=region=""}render()});
+document.addEventListener("click",e=>{const t=e.target.closest("[data-id],[data-region],[data-back]");if(!t)return;const d=t.dataset;
+ if(d.id)sel=d.id;else if(d.region!==undefined){region=d.region;sel=""}else{sel=region=""}render()});
 document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.dataset.id){sel=e.target.dataset.id;render()}});
 const json=u=>fetch(u,{cache:"no-store"}).then(r=>{if(!r.ok)throw Error(r.status);return r.json()});
 async function load(){
