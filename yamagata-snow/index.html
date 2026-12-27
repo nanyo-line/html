@@ -12,7 +12,7 @@ svg{width:100%;max-height:70vh;background:#dcebf5;border-radius:4px}svg text{fon
 .big{font-size:2.6rem;font-weight:700}.warn{color:var(--warn);font-weight:700}small{display:block}
 table{width:100%;border-collapse:collapse}td{border-top:1px solid #cdd8e2;padding:4px}
 </style>
-<header><h1>山形県雪情報（実証版）</h1><div id="fresh" role="status">読み込み中</div><p id="notice" class="warn"></p><nav id="regions"></nav></header>
+<header><h1>山形県雪情報（実証版）</h1><div id="fresh" role="status">読み込み中</div><nav id="regions"></nav></header>
 <main><div class="cols"><div><section><svg id="map" viewBox="0 0 600 640" aria-label="山形県の観測地点"></svg><small id="mapnote"></small></section><section><table id="list"></table></section></div>
 <aside><section id="panel"></section></aside></div>
 <section><h2>これからの降雪量予報</h2><p id="forecast"></p></section></main><footer id="foot"></footer>
@@ -70,8 +70,8 @@ const json=u=>fetch(u,{cache:"no-store"}).then(r=>{if(!r.ok)throw Error(r.status
 async function load(){
  try{[C,D]=await Promise.all([json("config.json"),json("data/data.json")]);B=await json("data/boundaries.geojson").catch(()=>null)}
  catch(e){$("fresh").innerHTML='<span class="warn">データを読み込めませんでした。時間をおいて開き直してください。</span>';return}
- $("notice").textContent=C.notice;status();render();
+status();render();
  $("forecast").innerHTML=forecastHtml();
- $("foot").innerHTML=`${SRC}（加工して作成）<br>運営主体：${esc(C.operator)}${C.contact?`　問い合わせ先：${esc(C.contact)}`:""}<br>${esc(C.notice)}`}
+ $("foot").innerHTML=`${SRC}（加工して作成）`}
 load();setInterval(load,6e5);
 </script></html>
