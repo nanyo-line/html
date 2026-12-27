@@ -45,10 +45,11 @@ function render(){
  const all=stations(),s=all.find(x=>x.id===sel);
  const buttons=(o,cur,k)=>o.map(n=>`<button data-${k}="${n}" aria-pressed="${n===cur}">${n||"全地域"}</button>`).join("");
  $("regions").innerHTML=buttons(["","村山","最上","置賜","庄内"],region,"region");
- const near=all.filter(x=>C.nearby.includes(x.name)||C.no_observation.some(n=>n.name===x.name));
- $("panel").innerHTML=s?detail(s):`<h2>${C.focus}の周囲の観測地点</h2>
+ const near=all.filter(x=>C.nearby.includes(x.name));
+ const card=x=>`<h3><button data-id="${x.id}">${esc(x.name)}</button> ${esc(x.town)}</h3>${now(x)}`;
+ $("panel").innerHTML=s?detail(s):region&&region!=="置賜"?`<h2>${region}地域の観測地点</h2>${all.map(card).join("")||"この地域にはありません。"}`:`<h2>${C.focus}の周囲の観測地点</h2>
  <p>${C.focus}内には気象庁の積雪観測地点がありません。下は市外の地点の値です。</p>
- ${near.map(x=>`<h3><button data-id="${x.id}">${esc(x.name)}</button> ${esc(x.town)}</h3>${now(x)}`).join("")||"この地域にはありません。"}
+ ${near.map(card).join("")||"この地域にはありません。"}
 `;
  $("list").innerHTML="<caption>観測地点の一覧（積雪深）</caption>"+all.map(x=>`<tr><td><button data-id="${x.id}">${esc(x.name)}</button><small>${esc(x.town)}</small></td><td><b>${val(x.depth)}</b></td><td><small>${x.at?flag(x.at)+time(x.at)+"観測 気象庁":""}</small></td></tr>`).join("");
  draw(all)}
